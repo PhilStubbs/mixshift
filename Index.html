@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MixShift" />
+  <title>MixShift — Custom Spotify DJ</title>
+  <style>
+    :root {
+      --bg: #0e0e10; --card: #18181c; --border: #2a2a32;
+      --text: #f4f4f6; --muted: #9a9aa6;
+      --accent: #1db954; --danger: #ff4d4f; --pin: #f5b942;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 16px 16px 80px;
+      max-width: 520px; margin-inline: auto;
+    }
+    h1 { font-size: 1.35rem; margin: 4px 0 2px; display: flex; justify-content: space-between; align-items: center; }
+    .sub { color: var(--muted); font-size: 0.82rem; margin-bottom: 14px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 14px; margin-bottom: 14px;
+    }
+    button {
+      background: #26262e; color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 14px; font-size: 0.9rem; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s;
+    }
+    button:active { opacity: 0.7; }
+    button.primary { background: var(--accent); color: #000; border-color: var(--accent); }
+    button.danger { background: rgba(255,77,79,0.15); color: var(--danger); border-color: var(--danger); }
+    button.pinned { background: rgba(245,185,66,0.18); color: var(--pin); border-color: var(--pin); }
+    button.liked { background: rgba(29,185,84,0.18); color: var(--accent); border-color: var(--accent); }
+    input, textarea, select {
+      width: 100%; background: #0e0e10; color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px; font-size: 0.9rem; margin: 6px 0 10px;
+    }
+    label { font-size: 0.78rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .now-art { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; background: #26262e; flex-shrink: 0; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .grow { flex: 1; min-width: 0; }
+    .title { font-weight: 700; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .artist { color: var(--muted); font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 2px 7px;
+      border-radius: 99px; background: #26262e; color: var(--muted); margin-top: 4px;
+    }
+    .badge.explicit { background: #33333d; color: #fff; }
+    .badge.bucket { background: rgba(29,185,84,0.15); color: var(--accent); }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .tabs button { flex: 1; padding: 8px; font-size: 0.82rem; }
+    .tabs button.active { background: var(--text); color: #000; border-color: var(--text); }
+    .bucket-item { border-top: 1px solid var(--border); padding: 10px 0; }
+    .bucket-item:first-child { border-top: none; padding-top: 0; }
+    .status { font-size: 0.8rem; color: var(--muted); min-height: 18px; margin-top: 8px; }
+    .hidden { display: none; }
+    .list-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.86rem; }
+    .list-item:first-child { border-top: none; }
+  </style>
+</head>
+<body>
+
+  <h1>
+    <span>MixShift DJ</span>
+    <button id="authBtn" onclick="startSpotifyAuth()" style="padding:6px 10px;font-size:0.76rem;">Connect Spotify</button>
+  </h1>
+  <div class="sub">Genre-block rotation • Explicit-only • Local memory</div>
+
+  <div class="tabs">
+    <button id="tabPlayer" class="active" onclick="showTab('player')">Player</button>
+    <button id="tabBuckets" onclick="showTab('buckets')">Buckets</button>
+    <button id="tabMemory" onclick="showTab('memory')">Pins / Bans</button>
+    <button id="tabSetup" onclick="showTab('setup')">Setup</button>
+  </div>
+
+  <!-- PLAYER TAB -->
+  <div id="viewPlayer">
+    <div class="card">
+      <div class="row">
+        <img id="art" class="now-art" src="" alt="" />
+        <div class="grow">
+          <div id="trackTitle" class="title">Ready to roll</div>
+          <div id="trackArtist" class="artist">Open Spotify on your iPhone, then tap Play Next</div>
+          <div>
+            <span id="bucketBadge" class="badge bucket">No bucket yet</span>
+            <span id="explicitBadge" class="badge hidden">E</span>
+            <span id="sourceBadge" class="badge hidden"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <button id="likeBtn" onclick="toggleLike()">👍 Like</button>
+        <button id="pinBtn" onclick="togglePin()">📌 Pin</button>
+        <button class="danger" onclick="dislikeCurrent()">👎 Ban</button>
+      </div>
+
+      <div class="grid-2">
+        <button class="primary" onclick="playNextTrack()">▶ Play Next Track</button>
+        <button onclick="shiftGenreNow()">↻ Shift Genre</button>
+      </div>
+
+      <div class="grid-2">
+        <button onclick="queueBlock(false)">Queue Current Block</button>
+        <button onclick="queueBlock(true)">Skip Current Song</button>
+      </div>
+
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="card">
+      <label>Block Settings</label>
+      <div class="row" style="margin-top:6px;">
+        <div class="grow" style="font-size:0.86rem;">Songs per genre block (before shifting)</div>
+        <select id="blockSize" style="width:74px;margin:0;" onchange="saveSettings()">
+          <option value="3">3</option>
+          <option value="4" selected>4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <div class="grow" style="font-size:0.86rem;">Always prefer Uncensored (Explicit) version</div>
+        <input id="preferExplicit" type="checkbox" checked style="width:20px;height:20px;margin:0;" onchange="saveSettings()" />
+      </div>
+      <div id="blockProgress" class="status"></div>
+    </div>
+  </div>
+
+  <!-- BUCKETS TAB -->
+  <div id="viewBuckets" class="hidden">
+    <div class="card">
+      <div id="bucketList"></div>
+    </div>
+    <div class="card">
+      <label>Add New Genre Bucket</label>
+      <input id="newBucketName" placeholder="e.g., 90s Grunge" />
+      <label>Seed Artists (comma-separated)</label>
+      <input id="newBucketArtists" placeholder="e.g., Pearl Jam, Soundgarden, Alice In Chains" />
+      <button class="primary" style="width:100%;" onclick="addBucket()">+ Add Bucket</button>
+    </div>
+  </div>
+
+  <!-- MEMORY TAB -->
+  <div id="viewMemory" class="hidden">
+    <div class="card">
+      <label>Pinned Songs (Guaranteed in Rotation)</label>
+      <div id="pinnedList" style="margin-top:6px;"></div>
+    </div>
+    <div class="card">
+      <label>Liked Songs (Boosts Artist)</label>
+      <div id="likedList" style="margin-top:6px;"></div>
+    </div>
+    <div class="card">
+      <label>Disliked / Banned Songs</label>
+      <div id="bannedList" style="margin-top:6px;"></div>
+    </div>
+  </div>
+
+  <!-- SETUP TAB -->
+  <div id="viewSetup" class="hidden">
+    <div class="card">
+      <label>Spotify Client ID (from developer.spotify.com)</label>
+      <input id="spotifyClientId" placeholder="Paste your Spotify Client ID" />
+      <label>Last.fm API Key (from last.fm/api)</label>
+      <input id="lastfmKey" placeholder="Paste your Last.fm API Key" />
+      <label>Redirect URI (auto-detected — copy this into Spotify Dashboard)</label>
+      <input id="redirectUri" readonly />
+      <button class="primary" style="width:100%;" onclick="saveKeysAndConnect()">Save Keys & Connect Spotify</button>
+      <div class="status" id="setupStatus"></div>
+    </div>
+  </div>
+
+<script>
+const DEFAULT_BUCKETS = [
+  { name: "West Coast / Hip-Hop", artists: ["Snoop Dogg", "Dr. Dre", "Warren G", "Ice Cube"] },
+  { name: "Punk / Alt-Rock", artists: ["Green Day", "The Offspring", "Blink-182", "Weezer"] },
+  { name: "Outlaw Country", artists: ["Waylon Jennings", "Willie Nelson", "Merle Haggard", "Sturgill Simpson"] },
+  { name: "Piano Rock / Classics", artists: ["Billy Joel", "Elton John", "Jackson Browne", "Hall & Oates"] },
+  { name: "Folk / Americana", artists: ["The Avett Brothers", "Jason Isbell", "Mumford & Sons", "Tyler Childers"] }
+];
+
+const LS_KEY = "mixshift_state_v1";
+let state = loadState();
+let currentTrack = null;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return {
+    clientId: "", lastfmKey: "",
+    accessToken: "", refreshToken: "", tokenExpiry: 0,
+    blockSize: 4, preferExplicit: true,
+    buckets: DEFAULT_BUCKETS,
+    currentBucketIdx: 0, songsInCurrentBlock: 0,
+    likes: {},   // uri -> {title, artist, uri, bucket}
+    pins: {},    // uri -> {title, artist, uri, bucket}
+    bans: {},    // uri -> {title, artist}
+    recentUris: []
+  };
+}
+function saveState() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function setStatus(msg) { document.getElementById("status").textContent = msg; }
+
+// --- TABS ---
+function showTab(tab) {
+  ["player","buckets","memory","setup"].forEach(t => {
+    document.getElementById("view" + t[0].toUpperCase() + t.slice(1)).classList.toggle("hidden", t !== tab);
+    document.getElementById("tab" + t[0].toUpperCase() + t.slice(1)).classList.toggle("active", t === tab);
+  });
+  if (tab === "buckets") renderBuckets();
+  if (tab === "memory") renderMemory();
+}
+
+// --- SETTINGS & KEYS ---
+function getRedirectUri() {
+  return window.location.origin + window.location.pathname;
+}
+function saveSettings() {
+  state.blockSize = parseInt(document.getElementById("blockSize").value, 10) || 4;
+  state.preferExplicit = document.getElementById("preferExplicit").checked;
+  saveState();
+  updateBlockProgress();
+}
+function saveKeysAndConnect() {
+  state.clientId = document.getElementById("spotifyClientId").value.trim();
+  state.lastfmKey = document.getElementById("lastfmKey").value.trim();
+  saveState();
+  if (!state.clientId) return document.getElementById("setupStatus").textContent = "Enter your Spotify Client ID.";
+  startSpotifyAuth();
+}
+
+// --- SPOTIFY PKCE AUTH ---
+function randomString(len) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  const arr = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(arr, b => chars[b % chars.length]).join("");
+}
+async function sha256Base64Url(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function startSpotifyAuth() {
+  if (!state.clientId) { showTab("setup"); return; }
+  const verifier = randomString(64);
+  const challenge = await sha256Base64Url(verifier);
+  const authState = randomString(16);
+  sessionStorage.setItem("pkce_verifier", verifier);
+  sessionStorage.setItem("pkce_state", authState);
+  const params = new URLSearchParams({
+    client_id: state.clientId,
+    response_type: "code",
+    redirect_uri: getRedirectUri(),
+    state: authState,
+    scope: "user-modify-playback-state user-read-playback-state",
+    code_challenge_method: "S256",
+    code_challenge: challenge
+  });
+  window.location.href = "https://accounts.spotify.com/authorize?" + params.toString();
+}
+async function handleAuthCallback() {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("code");
+  const returnedState = url.searchParams.get("state");
+  if (!code) return;
+  const savedState = sessionStorage.getItem("pkce_state");
+  const verifier = sessionStorage.getItem("pkce_verifier");
+  sessionStorage.removeItem("pkce_state");
+  sessionStorage.removeItem("pkce_verifier");
+  window.history.replaceState({}, document.title, getRedirectUri());
+  if (!verifier || returnedState !== savedState) { setStatus("Auth state mismatch. Try connecting again."); return; }
+
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: state.clientId,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: getRedirectUri(),
+      code_verifier: verifier
+    })
+  });
+  const data = await res.json();
+  if (data.access_token) {
+    state.accessToken = data.access_token;
+    state.refreshToken = data.refresh_token || state.refreshToken;
+    state.tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
+    saveState();
+    updateAuthButton();
+    setStatus("Spotify connected! Open Spotify on your phone and tap Play Next.");
+  } else {
+    setStatus("Spotify login failed: " + (data.error_description || data.error || "Unknown"));
+  }
+}
+async function getAccessToken() {
+  if (!state.accessToken) throw new Error("Tap 'Connect Spotify' first.");
+  if (Date.now() < state.tokenExpiry) return state.accessToken;
+  if (!state.refreshToken) throw new Error("Session expired. Tap 'Connect Spotify'.");
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: state.clientId,
+      grant_type: "refresh_token",
+      refresh_token: state.refreshToken
+    })
+  });
+  const data = await res.json();
+  if (!data.access_token) throw new Error("Refresh failed. Reconnect Spotify.");
+  state.accessToken = data.access_token;
+  if (data.refresh_token) state.refreshToken = data.refresh_token;
+  state.tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
+  saveState();
+  return state.accessToken;
+}
+function updateAuthButton() {
+  const btn = document.getElementById("authBtn");
+  btn.textContent = state.accessToken ? "✓ Connected" : "Connect Spotify";
+  btn.classList.toggle("primary", !!state.accessToken);
+}
+
+// --- SPOTIFY API HELPERS ---
+async function spotifyFetch(path, opts = {}) {
+  const token = await getAccessToken();
+  const res = await fetch("https://api.spotify.com/v1" + path, {
+    ...opts,
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) }
+  });
+  if (res.status === 204) return null;
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error?.message || `Spotify error ${res.status}`);
+  }
+  return res.json();
+}
+
+// Always prefer explicit:true when multiple versions match
+async function searchTrackPreferExplicit(title, artist) {
+  const q = encodeURIComponent(`track:${title} artist:${artist}`);
+  const data = await spotifyFetch(`/search?q=${q}&type=track&limit=10`);
+  let items = data?.tracks?.items || [];
+  if (!items.length) {
+    const fallback = await spotifyFetch(`/search?q=${encodeURIComponent(`${title} ${artist}`)}&type=track&limit=10`);
+    items = fallback?.tracks?.items || [];
+  }
+  if (!items.length) return null;
+  if (state.preferExplicit) {
+    const norm = s => s.toLowerCase().replace(/\(.*?\)|\[.*?\]|remaster.*|-.*$/g, "").trim();
+    const target = norm(title);
+    const explicitMatch = items.find(t => t.explicit && norm(t.name) === target);
+    if (explicitMatch) return explicitMatch;
+    const anyExplicit = items.find(t => t.explicit);
+    if (anyExplicit) return anyExplicit;
+  }
+  return items[0];
+}
+
+// --- LAST.FM DISCOVERY ---
+async function pickCandidateFromBucket(bucket) {
+  // 35% chance to pull from your pinned or liked songs in this bucket if available
+  const pinnedInBucket = Object.values(state.pins).filter(p => p.bucket === bucket.name && !state.recentUris.includes(p.uri));
+  if (pinnedInBucket.length && Math.random() < 0.35) {
+    const p = pinnedInBucket[Math.floor(Math.random() * pinnedInBucket.length)];
+    return { title: p.title, artist: p.artist, source: "Pinned", uri: p.uri };
+  }
+  const likedInBucket = Object.values(state.likes).filter(l => l.bucket === bucket.name && !state.recentUris.includes(l.uri));
+  if (likedInBucket.length && Math.random() < 0.25) {
+    const l = likedInBucket[Math.floor(Math.random() * likedInBucket.length)];
+    return { title: l.title, artist: l.artist, source: "Liked", uri: l.uri };
+  }
+
+  const seedArtist = bucket.artists[Math.floor(Math.random() * bucket.artists.length)];
+  if (!state.lastfmKey) {
+    return { artist: seedArtist, source: "Seed" };
+  }
+
+  try {
+    // 60% chance similar artist, 40% chance seed artist top tracks
+    let targetArtist = seedArtist;
+    let source = "Seed";
+    if (Math.random() < 0.6) {
+      const simRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.getsimilar&artist=${encodeURIComponent(seedArtist)}&limit=15&api_key=${state.lastfmKey}&format=json`);
+      const simData = await simRes.json();
+      const simArtists = simData?.similarartists?.artist || [];
+      if (simArtists.length) {
+        targetArtist = simArtists[Math.floor(Math.random() * simArtists.length)].name;
+        source = "Similar to " + seedArtist;
+      }
+    }
+    const topRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.gettoptracks&artist=${encodeURIComponent(targetArtist)}&limit=15&api_key=${state.lastfmKey}&format=json`);
+    const topData = await topRes.json();
+    const tracks = topData?.toptracks?.track || [];
+    if (tracks.length) {
+      const pick = tracks[Math.floor(Math.random() * tracks.length)];
+      return { title: pick.name, artist: pick.artist?.name || targetArtist, source };
+    }
+  } catch (e) {}
+  return { artist: seedArtist, source: "Seed" };
+}
+
+async function resolveNextTrackForBucket(bucket) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const cand = await pickCandidateFromBucket(bucket);
+    let track = null;
+    if (cand.title) {
+      track = await searchTrackPreferExplicit(cand.title, cand.artist);
+    } else {
+      const data = await spotifyFetch(`/search?q=${encodeURIComponent("artist:" + cand.artist)}&type=track&limit=10`);
+      const items = (data?.tracks?.items || []).filter(t => !state.bans[t.uri]);
+      if (items.length) {
+        const pick = items[Math.floor(Math.random() * items.length)];
+        track = state.preferExplicit ? (items.find(t => t.name === pick.name && t.explicit) || pick) : pick;
+      }
+    }
+    if (track && !state.bans[track.uri] && !state.recentUris.includes(track.uri)) {
+      return { track, source: cand.source, bucket: bucket.name };
+    }
+  }
+  throw new Error("Couldn't find a fresh unbanned track. Try shifting genre.");
+}
+
+// --- PLAYBACK CONTROLS ---
+async function playNextTrack() {
+  try {
+    setStatus("Picking next track...");
+    if (state.songsInCurrentBlock >= state.blockSize) {
+      state.currentBucketIdx = (state.currentBucketIdx + 1) % state.buckets.length;
+      state.songsInCurrentBlock = 0;
+    }
+    const bucket = state.buckets[state.currentBucketIdx];
+    const resolved = await resolveNextTrackForBucket(bucket);
+    const { track, source } = resolved;
+
+    await spotifyFetch("/me/player/play", {
+      method: "PUT",
+      body: JSON.stringify({ uris: [track.uri] })
+    });
+
+    state.songsInCurrentBlock++;
+    state.recentUris.unshift(track.uri);
+    if (state.recentUris.length > 40) state.recentUris.pop();
+    currentTrack = {
+      uri: track.uri,
+      title: track.name,
+      artist: track.artists.map(a => a.name).join(", "),
+      art: track.album?.images?.[0]?.url || "",
+      explicit: track.explicit,
+      source, bucket: bucket.name
+    };
+    saveState();
+    renderCurrentTrack();
+    setStatus("Playing on your active Spotify device.");
+  } catch (e) {
+    setStatus(e.message);
+  }
+}
+
+async function queueBlock(skipNow) {
+  if (skipNow) {
+    try { await spotifyFetch("/me/player/next", { method: "POST" }); setStatus("Skipped."); }
+    catch (e) { setStatus(e.message); }
+    return;
+  }
+  try {
+    setStatus("Queueing 3 tracks from current bucket...");
+    const bucket = state.buckets[state.currentBucketIdx];
+    for (let i = 0; i < 3; i++) {
+      const { track } = await resolveNextTrackForBucket(bucket);
+      await spotifyFetch(`/me/player/queue?uri=${encodeURIComponent(track.uri)}`, { method: "POST" });
+      state.recentUris.unshift(track.uri);
+    }
+    saveState();
+    setStatus(`Queued 3 tracks from ${bucket.name}.`);
+  } catch (e) { setStatus(e.message); }
+}
+
+function shiftGenreNow() {
+  state.currentBucketIdx = (state.currentBucketIdx + 1) % state.buckets.length;
+  state.songsInCurrentBlock = 0;
+  saveState();
+  updateBlockProgress();
+  playNextTrack();
+}
+
+// --- LIKE / PIN / BAN ---
+function toggleLike() {
+  if (!currentTrack) return;
+  if (state.likes[currentTrack.uri]) delete state.likes[currentTrack.uri];
+  else state.likes[currentTrack.uri] = { ...currentTrack };
+  saveState(); renderCurrentTrack();
+}
+function togglePin() {
+  if (!currentTrack) return;
+  if (state.pins[currentTrack.uri]) delete state.pins[currentTrack.uri];
+  else state.pins[currentTrack.uri] = { ...currentTrack };
+  saveState(); renderCurrentTrack();
+}
+function dislikeCurrent() {
+  if (!currentTrack) return;
+  state.bans[currentTrack.uri] = { title: currentTrack.title, artist: currentTrack.artist };
+  delete state.likes[currentTrack.uri];
+  delete state.pins[currentTrack.uri];
+  saveState();
+  setStatus(`Banned "${currentTrack.title}". Skipping...`);
+  playNextTrack();
+}
+
+// --- RENDERERS ---
+function renderCurrentTrack() {
+  if (!currentTrack) return;
+  document.getElementById("art").src = currentTrack.art;
+  document.getElementById("trackTitle").textContent = currentTrack.title;
+  document.getElementById("trackArtist").textContent = currentTrack.artist;
+  document.getElementById("bucketBadge").textContent = currentTrack.bucket;
+  document.getElementById("explicitBadge").classList.toggle("hidden", !currentTrack.explicit);
+  const src = document.getElementById("sourceBadge");
+  src.textContent = currentTrack.source;
+  src.classList.remove("hidden");
+  document.getElementById("likeBtn").classList.toggle("liked", !!state.likes[currentTrack.uri]);
+  document.getElementById("pinBtn").classList.toggle("pinned", !!state.pins[currentTrack.uri]);
+  updateBlockProgress();
+}
+function updateBlockProgress() {
+  const b = state.buckets[state.currentBucketIdx];
+  const next = state.buckets[(state.currentBucketIdx + 1) % state.buckets.length];
+  document.getElementById("blockProgress").textContent =
+    `Current: ${b.name} (${state.songsInCurrentBlock}/${state.blockSize}) → Next: ${next.name}`;
+}
+function renderBuckets() {
+  const el = document.getElementById("bucketList");
+  el.innerHTML = state.buckets.map((b, i) => `
+    <div class="bucket-item">
+      <div class="row">
+        <div class="grow">
+          <div style="font-weight:700;">${b.name}</div>
+          <div style="font-size:0.8rem;color:var(--muted);">${b.artists.join(", ")}</div>
+        </div>
+        <button style="padding:6px 10px;font-size:0.75rem;" onclick="jumpBucket(${i})">Play</button>
+        ${state.buckets.length > 1 ? `<button class="danger" style="padding:6px 9px;font-size:0.75rem;" onclick="removeBucket(${i})">✕</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+}
+function jumpBucket(i) {
+  state.currentBucketIdx = i; state.songsInCurrentBlock = 0; saveState();
+  showTab("player"); playNextTrack();
+}
+function addBucket() {
+  const name = document.getElementById("newBucketName").value.trim();
+  const artists = document.getElementById("newBucketArtists").value.split(",").map(s => s.trim()).filter(Boolean);
+  if (!name || !artists.length) return;
+  state.buckets.push({ name, artists });
+  document.getElementById("newBucketName").value = "";
+  document.getElementById("newBucketArtists").value = "";
+  saveState(); renderBuckets();
+}
+function removeBucket(i) {
+  state.buckets.splice(i, 1);
+  if (state.currentBucketIdx >= state.buckets.length) state.currentBucketIdx = 0;
+  saveState(); renderBuckets();
+}
+function renderMemory() {
+  const draw = (id, obj, type) => {
+    const entries = Object.entries(obj);
+    document.getElementById(id).innerHTML = entries.length ? entries.map(([uri, item]) => `
+      <div class="list-item">
+        <div><strong>${item.title}</strong><br><span style="color:var(--muted);font-size:0.78rem;">${item.artist}</span></div>
+        <button style="padding:4px 8px;font-size:0.75rem;" onclick="removeMem('${type}','${uri}')">Remove</button>
+      </div>
+    `).join("") : `<div style="color:var(--muted);font-size:0.82rem;">None yet.</div>`;
+  };
+  draw("pinnedList", state.pins, "pins");
+  draw("likedList", state.likes, "likes");
+  draw("bannedList", state.bans, "bans");
+}
+function removeMem(type, uri) { delete state[type][uri]; saveState(); renderMemory(); }
+
+// --- INIT ---
+document.getElementById("redirectUri").value = getRedirectUri();
+document.getElementById("spotifyClientId").value = state.clientId;
+document.getElementById("lastfmKey").value = state.lastfmKey;
+document.getElementById("blockSize").value = state.blockSize;
+document.getElementById("preferExplicit").checked = state.preferExplicit;
+updateAuthButton();
+updateBlockProgress();
+handleAuthCallback();
+</script>
+</body>
+</html>
