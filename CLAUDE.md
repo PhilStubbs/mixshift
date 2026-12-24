@@ -1,6 +1,6 @@
 # MixShift (personal)
 
-Spotify DJ PWA. Single file `index.html`, no build, no backend, hosted on GitHub Pages from PhilStubbs/mixshift (public repo, `main` branch, root folder).
+Live at https://philstubbs.github.io/mixshift/ . Spotify DJ PWA. Single file `index.html`, no build, no backend, hosted on GitHub Pages from PhilStubbs/mixshift (public repo, `main` branch, root folder).
 
 - Keep it one file. The Home Screen icon and manifest are generated in JS for that reason.
 - Never commit a Spotify Client ID, Last.fm key, tokens or backup JSON. Users paste keys in the Setup tab and they stay in localStorage.
