@@ -1,0 +1,3 @@
+mixshift-backup-*.json
+.env
+node_modules/

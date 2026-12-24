@@ -1,0 +1,41 @@
+# MixShift
+
+A custom Spotify DJ for iPhone that runs as a web page. It plays genre blocks: 4 to 5 songs from one "vibe bucket", then it moves on to the next bucket. It always picks the uncensored version and never plays the same song twice in one day.
+
+The whole app is the single file `index.html`. It has no server and no build step. Everything it remembers is kept in the phone's browser storage.
+
+## Setup (once)
+
+1. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard), open the MixShift app.
+   - Under Redirect URIs, add the GitHub Pages address exactly as the Setup tab shows it, for example `https://philstubbs.github.io/mixshift/`.
+   - Under User Management, add both Spotify accounts. Development Mode only plays for people on this list.
+2. Get a Last.fm API key at https://www.last.fm/api/account/create.
+3. Open the page in Safari, go to Setup, paste the Client ID and the Last.fm key, then tap Save & Connect.
+4. In Safari, tap Share, then Add to Home Screen.
+
+Neither key is a password. The Client ID is designed to be public (PKCE, no client secret) and the Last.fm key is read-only. They are typed in on each phone and are not kept in this repo.
+
+## How it picks songs
+
+- **Discovery:** Last.fm `artist.getsimilar` and `artist.gettoptracks`, starting from the bucket's seed artists. Spotify removed its own recommendations, related-artists and top-tracks for new apps.
+- **Matching:** Spotify `/v1/search` with `limit=10`, keeping only results by the same artist and with the same song title.
+- **Uncensored rule:** when several versions of the same song come back, the `explicit: true` version wins.
+- **Playback:** the first song starts with `PUT /me/player/play`. After that the app keeps a few songs queued ahead with `POST /me/player/queue`, so playback carries on while the phone is locked.
+- **No repeats:** a "played today" log, plus `GET /me/player/recently-played`, so songs played today on CarPlay or the shop speakers count as well. The log resets at midnight.
+
+## Buttons
+
+- **Like:** saves the song to your Spotify library and makes that artist come up more often in its bucket.
+- **Pin:** keeps that exact song in its bucket. It plays once per block of that bucket, but not twice in the same day.
+- **Ban:** never plays the song again, in any version, and skips it right away.
+- **Shift Genre Now:** ends the block early. Spotify has no way to remove queued songs, so the ones already queued from the old bucket are skipped automatically when they come up.
+
+## Profiles
+
+Each phone keeps its own data. The Me / Her switcher at the top is for sharing one device: each profile has its own Spotify login, buckets, likes, pins, bans and history.
+
+## Limits
+
+- The queue is only refilled while MixShift is open. With the default of 4 songs queued, the phone can stay locked for about 15 minutes before playback runs out of MixShift songs. Raise "Songs to keep queued ahead" in Setup for longer.
+- Alexa speakers only show in the device list after Spotify has been played on them recently ("Alexa, play Spotify on Shop").
+- Safari can clear website data on its own. Use Setup, then Save backup, now and then.

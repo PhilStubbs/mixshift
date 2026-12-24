@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MixShift" />
+  <meta name="theme-color" content="#0e0e10" />
+  <link id="touchIcon" rel="apple-touch-icon" href="" />
+  <link id="manifestLink" rel="manifest" href="" />
+  <title>MixShift: Custom Spotify DJ</title>
+  <style>
+    :root {
+      --bg: #0e0e10; --card: #18181c; --border: #2a2a32;
+      --text: #f4f4f6; --muted: #9a9aa6;
+      --accent: #1db954; --danger: #ff4d4f; --pin: #f5b942;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding: max(16px, env(safe-area-inset-top)) 16px calc(80px + env(safe-area-inset-bottom));
+      max-width: 520px; margin-inline: auto;
+    }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 2px; }
+    header h1 { font-size: 1.35rem; margin: 0; }
+    header .right { display: flex; gap: 6px; align-items: center; }
+    .sub { color: var(--muted); font-size: 0.8rem; margin-bottom: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px; margin-bottom: 14px; }
+    button {
+      background: #26262e; color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 14px; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    }
+    button:active { opacity: 0.7; }
+    button:disabled { opacity: 0.4; }
+    button.primary { background: var(--accent); color: #000; border-color: var(--accent); }
+    button.danger { background: rgba(255,77,79,0.15); color: var(--danger); border-color: var(--danger); }
+    button.pinned { background: rgba(245,185,66,0.18); color: var(--pin); border-color: var(--pin); }
+    button.liked { background: rgba(29,185,84,0.18); color: var(--accent); border-color: var(--accent); }
+    button.small { padding: 6px 10px; font-size: 0.76rem; border-radius: 10px; }
+    input, textarea, select {
+      width: 100%; background: #0e0e10; color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px; font-size: 16px; margin: 6px 0 10px; font-family: inherit;
+    }
+    select.compact { width: auto; margin: 0; padding: 6px 8px; font-size: 0.8rem; }
+    input[type=checkbox] { width: 22px; height: 22px; margin: 0; flex-shrink: 0; }
+    input[type=number] { width: 70px; margin: 0; text-align: center; }
+    label, .label { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+    .now-art { width: 84px; height: 84px; border-radius: 10px; object-fit: cover; background: #26262e; flex-shrink: 0; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .grow { flex: 1; min-width: 0; }
+    .title { font-weight: 700; font-size: 1.02rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .artist { color: var(--muted); font-size: 0.86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: #26262e; color: var(--muted); margin: 4px 4px 0 0; }
+    .badge.explicit { background: #44444f; color: #fff; }
+    .badge.bucket { background: rgba(29,185,84,0.15); color: var(--accent); }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .tabs button { flex: 1; padding: 8px 4px; font-size: 0.8rem; }
+    .tabs button.active { background: var(--text); color: #000; border-color: var(--text); }
+    .bucket-item { border-top: 1px solid var(--border); padding: 12px 0; }
+    .bucket-item:first-child { border-top: none; padding-top: 0; }
+    .bucket-item.current .bname { color: var(--accent); }
+    .status { font-size: 0.82rem; color: var(--muted); min-height: 18px; margin-top: 10px; }
+    .status.err { color: var(--danger); }
+    .hidden { display: none !important; }
+    .list-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.86rem; }
+    .list-item:first-child { border-top: none; }
+    .list-item .grow div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+    .setting { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; font-size: 0.88rem; }
+    .upnext { font-size: 0.82rem; }
+    .upnext .list-item { padding: 6px 0; }
+    .help { font-size: 0.82rem; color: var(--muted); line-height: 1.45; }
+    .help b { color: var(--text); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>MixShift</h1>
+    <div class="right">
+      <select id="profileSelect" class="compact" onchange="switchProfile(this.value)" aria-label="Profile"></select>
+      <button id="authBtn" class="small" onclick="startSpotifyAuth()">Connect</button>
+    </div>
+  </header>
+  <div class="sub">Genre-block rotation · Uncensored first · No repeats today <span id="version" class="muted"></span></div>
+
+  <div class="tabs">
+    <button id="tab-player" class="active" onclick="showTab('player')">Player</button>
+    <button id="tab-buckets" onclick="showTab('buckets')">Buckets</button>
+    <button id="tab-memory" onclick="showTab('memory')">Saved</button>
+    <button id="tab-setup" onclick="showTab('setup')">Setup</button>
+  </div>
+
+  <!-- PLAYER -->
+  <div id="view-player">
+    <div class="card">
+      <div class="row">
+        <img id="art" class="now-art" alt="" />
+        <div class="grow">
+          <div id="trackTitle" class="title">Ready to roll</div>
+          <div id="trackArtist" class="artist">Pick a device below, then tap Start Mix</div>
+          <div>
+            <span id="bucketBadge" class="badge bucket hidden"></span>
+            <span id="explicitBadge" class="badge explicit hidden">E</span>
+            <span id="sourceBadge" class="badge hidden"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <button id="likeBtn" onclick="toggleLike()">👍 Like</button>
+        <button id="pinBtn" onclick="togglePin()">📌 Pin</button>
+        <button class="danger" onclick="banCurrent()">👎 Ban</button>
+      </div>
+      <div class="grid-2">
+        <button id="startBtn" class="primary" onclick="startMix()">▶ Start Mix</button>
+        <button onclick="skipNow()">⏭ Skip</button>
+      </div>
+      <div class="grid-2">
+        <button onclick="shiftGenreNow()">↻ Shift Genre Now</button>
+        <button id="pauseBtn" onclick="togglePause()">⏸ Pause</button>
+      </div>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <label class="grow">Play on</label>
+        <button class="small" onclick="refreshDevices(true)">↻ Refresh</button>
+      </div>
+      <select id="deviceSelect" onchange="chooseDevice(this.value)"></select>
+      <div id="deviceHint" class="muted">Open Spotify on a device (phone, CarPlay, or ask Alexa to play Spotify on the Shop group) so it shows up here.</div>
+    </div>
+
+    <div class="card">
+      <div class="row"><label class="grow">Rotation</label><span id="blockProgress" class="muted"></span></div>
+      <div id="upNext" class="upnext" style="margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <!-- BUCKETS -->
+  <div id="view-buckets" class="hidden">
+    <div class="card"><div id="bucketList"></div></div>
+    <div class="card">
+      <label>Add a vibe bucket</label>
+      <input id="newBucketName" placeholder="e.g. 90s Grunge" />
+      <label>Seed artists (comma-separated)</label>
+      <input id="newBucketArtists" placeholder="e.g. Pearl Jam, Soundgarden, Alice In Chains" />
+      <button class="primary" style="width:100%;" onclick="addBucket()">+ Add Bucket</button>
+    </div>
+  </div>
+
+  <!-- MEMORY -->
+  <div id="view-memory" class="hidden">
+    <div class="card"><label>📌 Pinned (always stays in its bucket's rotation)</label><div id="pinsList" style="margin-top:6px;"></div></div>
+    <div class="card"><label>👍 Liked (boosts the artist)</label><div id="likesList" style="margin-top:6px;"></div></div>
+    <div class="card"><label>👎 Banned (never plays again)</label><div id="bansList" style="margin-top:6px;"></div></div>
+    <div class="card"><label>Played today</label><div id="todayInfo" class="muted" style="margin-top:6px;"></div>
+      <button class="small" style="margin-top:8px;" onclick="clearToday()">Clear today's list</button></div>
+  </div>
+
+  <!-- SETUP -->
+  <div id="view-setup" class="hidden">
+    <div class="card">
+      <label>Rotation settings (this profile)</label>
+      <div class="setting"><span>Songs per bucket, from</span>
+        <span class="row"><input id="blockMin" type="number" min="1" max="15" onchange="saveSettings()" /> to <input id="blockMax" type="number" min="1" max="15" onchange="saveSettings()" /></span></div>
+      <div class="setting"><span>Songs to keep queued ahead<br><span class="muted">More = keeps playing longer with the phone locked. Fewer = Shift and Ban react faster.</span></span>
+        <input id="lookahead" type="number" min="1" max="10" onchange="saveSettings()" /></div>
+      <div class="setting"><span>Always play the uncensored (explicit) version when one exists</span>
+        <input id="preferExplicit" type="checkbox" onchange="saveSettings()" /></div>
+      <div class="setting"><span>Also skip songs already played today on any device (Spotify history)</span>
+        <input id="useHistory" type="checkbox" onchange="saveSettings()" /></div>
+    </div>
+
+    <div class="card">
+      <label>Profiles on this device</label>
+      <div class="help" style="margin:6px 0 8px;">Each phone keeps its own data automatically. Profiles are for sharing one device: each has its own Spotify login, buckets, likes, pins, bans and history.</div>
+      <div class="grid-2" style="margin-top:0;">
+        <button onclick="addProfile()">+ Add profile</button>
+        <button onclick="renameProfile()">Rename</button>
+      </div>
+      <div class="grid-2">
+        <button onclick="disconnectSpotify()">Sign out of Spotify</button>
+        <button class="danger" onclick="deleteProfile()">Delete profile</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Spotify Client ID</label>
+      <input id="spotifyClientId" placeholder="From developer.spotify.com → your app" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <label>Last.fm API key</label>
+      <input id="lastfmKey" placeholder="From last.fm/api/account/create" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <label>Redirect URI (add this exact text in the Spotify dashboard)</label>
+      <input id="redirectUri" readonly onclick="this.select()" />
+      <button class="primary" style="width:100%;" onclick="saveKeysAndConnect()">Save & Connect Spotify</button>
+      <div id="setupStatus" class="status"></div>
+    </div>
+
+    <div class="card" id="pasteCard">
+      <label>Finish sign-in by hand (Home Screen app only)</label>
+      <div class="help" style="margin:6px 0;">If Spotify sign-in opens in a separate browser sheet and does not come back to the app, that sheet shows a <b>Copy sign-in link</b> button. Copy it, close the sheet, paste it here.</div>
+      <input id="pastedLink" placeholder="Paste the sign-in link" autocomplete="off" />
+      <button style="width:100%;" onclick="finishPastedLogin()">Finish sign-in</button>
+    </div>
+
+    <div class="card">
+      <label>Backup</label>
+      <div class="help" style="margin:6px 0;">Safari can wipe website data that hasn't been used for a while. Add MixShift to your Home Screen, and save a backup now and then.</div>
+      <div class="grid-2" style="margin-top:0;">
+        <button onclick="exportBackup()">Save backup</button>
+        <button onclick="document.getElementById('importFile').click()">Restore backup</button>
+      </div>
+      <input id="importFile" type="file" accept="application/json,.json" class="hidden" onchange="importBackup(this.files[0])" />
+    </div>
+
+    <div class="card help">
+      <b>First-time setup</b><br>
+      1. At developer.spotify.com, open your app's settings and add the Redirect URI above.<br>
+      2. Under User Management, add each person's Spotify email (Development Mode allows a few users).<br>
+      3. Paste the Client ID and Last.fm key above, then tap Save &amp; Connect.<br>
+      4. In Safari tap Share → Add to Home Screen.
+    </div>
+  </div>
+
+  <!-- Shown when Spotify sends the sign-in back to a browser sheet that can't finish it -->
+  <div id="callbackCard" class="card hidden">
+    <label>Almost done</label>
+    <div class="help" style="margin:6px 0 10px;">This browser can't finish the sign-in. Tap the button, close this sheet, then in MixShift open <b>Setup → Finish sign-in by hand</b> and paste.</div>
+    <button class="primary" style="width:100%;" onclick="copyCallback()">Copy sign-in link</button>
+    <div id="callbackStatus" class="status"></div>
+  </div>
+
+<script>
+"use strict";
+const APP_VERSION = "2.0";
+const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
+
+const DEFAULT_BUCKETS = [
+  { name: "West Coast / Hip-Hop", artists: ["Snoop Dogg", "Dr. Dre", "Warren G", "Ice Cube"] },
+  { name: "Punk / Alt-Rock", artists: ["Green Day", "The Offspring", "Blink-182", "Weezer"] },
+  { name: "Outlaw Country", artists: ["Waylon Jennings", "Willie Nelson", "Merle Haggard", "Sturgill Simpson"] },
+  { name: "Piano Rock / Classics", artists: ["Billy Joel", "Elton John", "Jackson Browne", "Hall & Oates"] },
+  { name: "Folk / Americana", artists: ["The Avett Brothers", "Jason Isbell", "Mumford & Sons", "Tyler Childers"] }
+];
+
+/* ---------- small helpers ---------- */
+function uid() { return Math.random().toString(36).slice(2, 10); }
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function setStatus(msg, isErr) { const el = $("status"); el.textContent = msg || ""; el.classList.toggle("err", !!isErr); }
+function todayStr() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+
+// "Song Title (feat. X) - 2011 Remaster" by "The Artist" -> "song title|artist"
+function normTitle(t) {
+  return String(t).toLowerCase()
+    .replace(/\s*[\(\[][^\)\]]*(feat|ft\.|with|remaster|version|edit|mix|live|mono|stereo|explicit|clean|radio|deluxe|bonus)[^\)\]]*[\)\]]/g, "")
+    .replace(/\s+-\s+.*(remaster|version|edit|mix|live|mono|stereo|radio|single|explicit|clean).*$/g, "")
+    .replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+}
+function normArtist(a) { return String(a).toLowerCase().replace(/^the /, "").replace(/[^a-z0-9]/g, ""); }
+function trackKey(title, artist) { return normTitle(title) + "|" + normArtist(String(artist).split(",")[0]); }
+function keyOf(t) { return trackKey(t.name, t.artists?.[0]?.name || ""); }
+
+/* ---------- storage ---------- */
+// Shared across profiles: app keys and the profile list. Per profile: everything else.
+const LS_SHARED = "mixshift_shared_v2";
+const LS_PROFILE = id => "mixshift_profile_v2_" + id;
+const LS_OLD = "mixshift_state_v1";
+
+function newProfile() {
+  return {
+    accessToken: "", refreshToken: "", tokenExpiry: 0,
+    blockMin: 4, blockMax: 5, lookahead: 4, preferExplicit: true, useHistory: true,
+    deviceId: "", deviceName: "",
+    buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
+    rot: { idx: 0, count: 0, target: 0, pinDone: false },
+    mixOn: false,
+    ahead: [],        // tracks we queued on Spotify that haven't started yet
+    cancelled: {},    // uri -> ts: queued tracks to auto-skip (after Shift or Ban)
+    likes: {}, pins: {}, bans: {}, bannedKeys: {},
+    artistBoost: {},  // artist (normalized) -> like count
+    pinLastPlayed: {},
+    log: { date: "", uris: {}, keys: {} },
+    historySyncedAt: 0
+  };
+}
+function loadShared() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(LS_SHARED)); } catch (e) {}
+  if (!s) {
+    s = { clientId: "", lastfmKey: "", profiles: [{ id: "me", name: "Me" }, { id: "her", name: "Her" }], activeProfile: "me" };
+    // carry keys and lists over from v1 if present
+    try {
+      const old = JSON.parse(localStorage.getItem(LS_OLD));
+      if (old) {
+        s.clientId = old.clientId || ""; s.lastfmKey = old.lastfmKey || "";
+        const p = newProfile();
+        p.buckets = (old.buckets || DEFAULT_BUCKETS).map(b => ({ id: uid(), name: b.name, artists: b.artists }));
+        for (const k of ["likes", "pins", "bans"]) {
+          for (const [uri, v] of Object.entries(old[k] || {})) {
+            const key = trackKey(v.title || "", v.artist || "");
+            p[k][uri] = { uri, key, title: v.title, artist: v.artist, bucket: v.bucket || "", art: v.art || "", explicit: !!v.explicit };
+            if (k === "bans") p.bannedKeys[key] = true;
+          }
+        }
+        p.blockMin = old.blockSize || 4; p.blockMax = old.blockSize || 5;
+        p.preferExplicit = old.preferExplicit !== false;
+        localStorage.setItem(LS_PROFILE("me"), JSON.stringify(p));
+      }
+    } catch (e) {}
+    localStorage.setItem(LS_SHARED, JSON.stringify(s));
+  }
+  return s;
+}
+function saveShared() { localStorage.setItem(LS_SHARED, JSON.stringify(shared)); }
+function loadProfile(id) {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(LS_PROFILE(id))); } catch (e) {}
+  return Object.assign(newProfile(), p || {});
+}
+function saveState() { localStorage.setItem(LS_PROFILE(shared.activeProfile), JSON.stringify(state)); }
+
+let shared = loadShared();
+let state = loadProfile(shared.activeProfile);
+let current = null;          // what Spotify is playing now (from polling)
+let lastSeenUri = null;
+let devices = [];
+let busy = false;
+let pollTimer = null;
+const lfmCache = {};         // in-memory Last.fm cache for this session
+
+/* ---------- daily no-repeat log ---------- */
+function ensureToday() {
+  const d = todayStr();
+  if (state.log.date !== d) { state.log = { date: d, uris: {}, keys: {} }; state.historySyncedAt = 0; saveState(); }
+}
+function markPlayed(uri, key, ts) {
+  ensureToday();
+  state.log.uris[uri] = ts || Date.now();
+  if (key) state.log.keys[key] = ts || Date.now();
+}
+function playedToday(uri, key) { ensureToday(); return !!(state.log.uris[uri] || (key && state.log.keys[key])); }
+function isBanned(uri, key) { return !!(state.bans[uri] || (key && state.bannedKeys[key])); }
+function isAhead(uri, key) { return state.ahead.some(a => a.uri === uri || (key && a.key === key)); }
+
+/* ---------- Spotify PKCE auth ---------- */
+function getRedirectUri() { return window.location.origin + window.location.pathname; }
+function randomString(len) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  return Array.from(crypto.getRandomValues(new Uint8Array(len)), b => chars[b % chars.length]).join("");
+}
+async function sha256Base64Url(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function startSpotifyAuth() {
+  if (!shared.clientId) { showTab("setup"); $("setupStatus").textContent = "Paste your Spotify Client ID first."; return; }
+  const verifier = randomString(64);
+  const authState = randomString(16);
+  // localStorage (not sessionStorage) so a Home Screen app can finish a pasted sign-in
+  localStorage.setItem("mixshift_pkce", JSON.stringify({ verifier, state: authState, profile: shared.activeProfile, at: Date.now() }));
+  const params = new URLSearchParams({
+    client_id: shared.clientId, response_type: "code", redirect_uri: getRedirectUri(),
+    state: authState, scope: SCOPES, code_challenge_method: "S256", code_challenge: await sha256Base64Url(verifier)
+  });
+  window.location.href = "https://accounts.spotify.com/authorize?" + params.toString();
+}
+async function completeLogin(code, returnedState) {
+  let pk = null;
+  try { pk = JSON.parse(localStorage.getItem("mixshift_pkce")); } catch (e) {}
+  if (!code || !pk || pk.state !== returnedState) return false;
+  localStorage.removeItem("mixshift_pkce");
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: shared.clientId, grant_type: "authorization_code", code, redirect_uri: getRedirectUri(), code_verifier: pk.verifier })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data.access_token) { setStatus("Spotify sign-in failed: " + (data.error_description || data.error || res.status), true); return true; }
+  if (pk.profile !== shared.activeProfile && shared.profiles.some(p => p.id === pk.profile)) { shared.activeProfile = pk.profile; saveShared(); state = loadProfile(pk.profile); }
+  state.accessToken = data.access_token;
+  state.refreshToken = data.refresh_token || state.refreshToken;
+  state.tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
+  saveState();
+  setStatus("Spotify connected. Pick a device, then tap Start Mix.");
+  return true;
+}
+async function handleAuthCallback() {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("code"), st = url.searchParams.get("state"), err = url.searchParams.get("error");
+  if (!code && !err) return;
+  if (err) { history.replaceState({}, document.title, getRedirectUri()); setStatus("Spotify sign-in was cancelled (" + err + ").", true); return; }
+  const done = await completeLogin(code, st);
+  if (done) { history.replaceState({}, document.title, getRedirectUri()); return; }
+  // This browser didn't start the sign-in (an iOS Home Screen app opened it in a separate sheet).
+  window._callbackUrl = url.toString();
+  document.querySelectorAll("header, .sub, .tabs, [id^=view-]").forEach(el => el.classList.add("hidden"));
+  $("callbackCard").classList.remove("hidden");
+}
+async function copyCallback() {
+  try { await navigator.clipboard.writeText(window._callbackUrl); $("callbackStatus").textContent = "Copied. Close this sheet and paste it in MixShift."; }
+  catch (e) { $("callbackStatus").textContent = "Copy failed. Long-press the address bar and copy the link instead."; }
+}
+async function finishPastedLogin() {
+  let u;
+  try { u = new URL($("pastedLink").value.trim()); } catch (e) { $("setupStatus").textContent = "That doesn't look like a sign-in link."; return; }
+  const ok = await completeLogin(u.searchParams.get("code"), u.searchParams.get("state"));
+  $("pastedLink").value = "";
+  if (!ok) { $("setupStatus").textContent = "That link doesn't match this sign-in. Tap Save & Connect again."; return; }
+  renderAll(); showTab("player"); poll();
+}
+async function getAccessToken() {
+  if (!state.accessToken) throw new Error("Tap Connect to sign in to Spotify.");
+  if (Date.now() < state.tokenExpiry) return state.accessToken;
+  if (!state.refreshToken) throw new Error("Spotify session ended. Tap Connect.");
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: shared.clientId, grant_type: "refresh_token", refresh_token: state.refreshToken })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data.access_token) { state.accessToken = ""; saveState(); updateAuthButton(); throw new Error("Spotify session ended. Tap Connect."); }
+  state.accessToken = data.access_token;
+  if (data.refresh_token) state.refreshToken = data.refresh_token;
+  state.tokenExpiry = Date.now() + (data.expires_in - 60) * 1000;
+  saveState();
+  return state.accessToken;
+}
+function disconnectSpotify() {
+  state.accessToken = ""; state.refreshToken = ""; state.tokenExpiry = 0; state.mixOn = false; saveState();
+  updateAuthButton(); setStatus("Signed out of Spotify for this profile.");
+}
+function updateAuthButton() {
+  const b = $("authBtn");
+  b.textContent = state.accessToken ? "✓ Spotify" : "Connect";
+  b.classList.toggle("primary", !!state.accessToken);
+}
+
+/* ---------- Spotify API ---------- */
+async function sp(path, opts = {}, retry = true) {
+  const token = await getAccessToken();
+  const res = await fetch("https://api.spotify.com/v1" + path, {
+    ...opts, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) }
+  });
+  if (res.status === 429 && retry) {
+    const wait = Math.min(parseInt(res.headers.get("Retry-After") || "2", 10), 10);
+    await sleep(wait * 1000);
+    return sp(path, opts, false);
+  }
+  if (res.status === 401 && retry) { state.tokenExpiry = 0; return sp(path, opts, false); }
+  if (res.status === 204 || res.status === 202) return null;
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch (e) {}
+  if (!res.ok) {
+    const msg = data?.error?.message || ("Spotify error " + res.status);
+    const e = new Error(/no active device|device not found/i.test(msg) ? "No active Spotify device. Open Spotify on your phone or speaker, then tap Refresh." : msg);
+    e.status = res.status; throw e;
+  }
+  return data;
+}
+function devQS() { return state.deviceId ? "device_id=" + encodeURIComponent(state.deviceId) : ""; }
+
+// Search (limit=10) and pick the best version of the same song: explicit first when asked.
+async function findTrack(title, artist) {
+  const wantArtist = normArtist(artist), wantTitle = normTitle(title);
+  for (const q of [`track:"${title}" artist:"${artist}"`, `${title} ${artist}`]) {
+    const data = await sp(`/search?type=track&limit=10&q=${encodeURIComponent(q)}`);
+    const items = (data?.tracks?.items || []).filter(t => t && t.uri && t.artists?.some(a => normArtist(a.name) === wantArtist));
+    const same = items.filter(t => normTitle(t.name) === wantTitle);
+    if (same.length) return bestVersion(same);
+  }
+  return null;
+}
+function bestVersion(versions) {
+  const sorted = [...versions].sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+  if (state.preferExplicit) { const ex = sorted.find(t => t.explicit); if (ex) return ex; }
+  return sorted[0];
+}
+// Uncensored rule for whole result lists: within each song, keep only the best version.
+function collapseVersions(items) {
+  const groups = {};
+  for (const t of items) (groups[keyOf(t)] ||= []).push(t);
+  return Object.values(groups).map(bestVersion);
+}
+
+/* ---------- Last.fm discovery ---------- */
+async function lastfm(method, artist) {
+  const ck = method + "|" + artist.toLowerCase();
+  if (lfmCache[ck]) return lfmCache[ck];
+  const url = `https://ws.audioscrobbler.com/2.0/?method=${method}&artist=${encodeURIComponent(artist)}&autocorrect=1&limit=30&api_key=${encodeURIComponent(shared.lastfmKey)}&format=json`;
+  const data = await (await fetch(url)).json();
+  if (data.error) throw new Error("Last.fm: " + data.message);
+  lfmCache[ck] = data;
+  return data;
+}
+
+/* ---------- the rotation engine ---------- */
+function blockRange() { const lo = Math.max(1, Math.min(state.blockMin, state.blockMax)); return [lo, Math.max(lo, state.blockMin, state.blockMax)]; }
+function bucketArtistsWeighted(bucket) {
+  // seed artists, plus artists you liked in this bucket; each weighted by likes
+  const names = new Map();
+  for (const a of bucket.artists) names.set(normArtist(a), a);
+  for (const l of Object.values(state.likes)) if (l.bucket === bucket.name) { const a = l.artist.split(",")[0].trim(); names.set(normArtist(a), a); }
+  const pool = [];
+  for (const [k, a] of names) { const w = 1 + Math.min(state.artistBoost[k] || 0, 5) * 2; for (let i = 0; i < w; i++) pool.push(a); }
+  return pool;
+}
+function advanceRotation(force) {
+  const r = state.rot;
+  if (force || !r.target || r.count >= r.target) {
+    if (r.target) r.idx = (r.idx + 1) % state.buckets.length;
+    r.count = 0; r.pinDone = false;
+    r.target = randInt(...blockRange());
+  }
+  if (r.idx >= state.buckets.length) r.idx = 0;
+}
+function usable(t) { const k = keyOf(t); return !isBanned(t.uri, k) && !playedToday(t.uri, k) && !isAhead(t.uri, k); }
+function freshMeta(m) { return !isBanned(m.uri, m.key) && !playedToday(m.uri, m.key) && !isAhead(m.uri, m.key); }
+
+async function candidate(bucket) {
+  const r = state.rot;
+  // Pins: one per block of that bucket, at a random slot, least-recently-played first
+  const pins = Object.values(state.pins).filter(p => p.bucket === bucket.name && freshMeta(p));
+  if (pins.length && !r.pinDone) {
+    const slotsLeft = Math.max(1, r.target - r.count);
+    if (Math.random() < 1 / slotsLeft) {
+      pins.sort((a, b) => (state.pinLastPlayed[a.uri] || 0) - (state.pinLastPlayed[b.uri] || 0));
+      r.pinDone = true;
+      return { meta: pins[0], source: "📌 Pinned" };
+    }
+  }
+  // Likes: an occasional replay of something you liked
+  const likes = Object.values(state.likes).filter(l => l.bucket === bucket.name && freshMeta(l));
+  if (likes.length && Math.random() < 0.2) return { meta: pick(likes), source: "👍 Liked" };
+
+  const seed = pick(bucketArtistsWeighted(bucket));
+  if (shared.lastfmKey) {
+    try {
+      let artist = seed, source = seed;
+      if (Math.random() < 0.55) {
+        const sim = (await lastfm("artist.getsimilar", seed))?.similarartists?.artist || [];
+        if (sim.length) { artist = pick(sim.slice(0, 20)).name; source = "Like " + seed; }
+      }
+      const tops = (await lastfm("artist.gettoptracks", artist))?.toptracks?.track || [];
+      const fresh = tops.filter(t => { const k = trackKey(t.name, artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
+      if (fresh.length) { const t = pick(fresh.slice(0, 25)); return { title: t.name, artist: t.artist?.name || artist, source }; }
+    } catch (e) { console.warn(e); }
+  }
+  return { artistOnly: seed, source: seed };
+}
+
+async function resolve(cand) {
+  if (cand.meta) {
+    // Pins and likes keep their exact URI
+    const m = cand.meta;
+    return { uri: m.uri, name: m.title, artists: [{ name: m.artist }], album: { images: m.art ? [{ url: m.art }] : [] }, explicit: !!m.explicit, _key: m.key };
+  }
+  if (cand.title) return await findTrack(cand.title, cand.artist);
+  const data = await sp(`/search?type=track&limit=10&q=${encodeURIComponent('artist:"' + cand.artistOnly + '"')}`);
+  const items = collapseVersions((data?.tracks?.items || []).filter(t => t.artists?.some(a => normArtist(a.name) === normArtist(cand.artistOnly)))).filter(usable);
+  return items.length ? pick(items) : null;
+}
+
+// Returns the next track in the rotation and moves the block counter on.
+async function nextPick() {
+  if (!state.buckets.length) throw new Error("Add a bucket first.");
+  ensureToday();
+  advanceRotation(false);
+  for (let round = 0; round < state.buckets.length; round++) {
+    const bucket = state.buckets[state.rot.idx];
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const cand = await candidate(bucket);
+      const t = await resolve(cand).catch(e => { if (e.status === 401 || e.status === 403) throw e; return null; });
+      if (!t) continue;
+      const key = t._key || keyOf(t);
+      if (isBanned(t.uri, key) || playedToday(t.uri, key) || isAhead(t.uri, key)) continue;
+      state.rot.count++;
+      return {
+        uri: t.uri, key, title: t.name, artist: t.artists.map(a => a.name).join(", "),
+        art: t.album?.images?.[1]?.url || t.album?.images?.[0]?.url || "", explicit: !!t.explicit,
+        bucket: bucket.name, source: cand.source
+      };
+    }
+    advanceRotation(true); // this bucket is played out for today: move on
+  }
+  throw new Error("Couldn't find a fresh song in any bucket. Add artists or clear today's list.");
+}
+
+/* ---------- playback ---------- */
+async function startMix() {
+  if (busy) return; busy = true;
+  try {
+    setStatus("Picking a song…");
+    await syncHistory(true);
+    cancelAhead();
+    const t = await nextPick();
+    await sp(`/me/player/play?${devQS()}`, { method: "PUT", body: JSON.stringify({ uris: [t.uri] }) });
+    onStarted(t);
+    state.mixOn = true; saveState();
+    renderNow(); renderUpNext();
+    setStatus("Mix running. Keep MixShift open now and then so the rotation keeps topping up.");
+    await topUp();
+    setTimeout(poll, 1500);
+  } catch (e) { setStatus(e.message, true); }
+  finally { busy = false; saveState(); renderUpNext(); }
+}
+function onStarted(t) {
+  markPlayed(t.uri, t.key);
+  if (state.pins[t.uri]) state.pinLastPlayed[t.uri] = Date.now();
+  current = t; lastSeenUri = t.uri;
+}
+// Keep `lookahead` songs queued so playback carries on when the phone is locked.
+async function topUp() {
+  let added = 0;
+  while (state.mixOn && state.ahead.length < state.lookahead && added < 3) {
+    const t = await nextPick();
+    await sp(`/me/player/queue?uri=${encodeURIComponent(t.uri)}${state.deviceId ? "&" + devQS() : ""}`, { method: "POST" });
+    state.ahead.push(t); added++; saveState(); renderUpNext();
+  }
+}
+// Spotify has no "remove from queue", so queued songs we no longer want are remembered and skipped when they start.
+function cancelAhead() {
+  for (const a of state.ahead) state.cancelled[a.uri] = Date.now();
+  state.ahead = [];
+  for (const [u, ts] of Object.entries(state.cancelled)) if (Date.now() - ts > 6 * 3600e3) delete state.cancelled[u];
+}
+async function skipNow() {
+  try { await sp(`/me/player/next?${devQS()}`, { method: "POST" }); setStatus("Skipped."); setTimeout(poll, 800); }
+  catch (e) { setStatus(e.message, true); }
+}
+async function togglePause() {
+  try {
+    const st = await sp("/me/player");
+    if (st?.is_playing) { await sp(`/me/player/pause?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "▶ Resume"; }
+    else { await sp(`/me/player/play?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "⏸ Pause"; }
+  } catch (e) { setStatus(e.message, true); }
+}
+async function shiftGenreNow() {
+  if (busy) return;
+  advanceRotation(true); saveState();
+  await startMix();
+}
+
+/* ---------- polling: follows what Spotify plays ---------- */
+async function poll() {
+  clearTimeout(pollTimer);
+  if (!state.accessToken || document.hidden) { pollTimer = setTimeout(poll, 10000); return; }
+  try {
+    const st = await sp("/me/player?additional_types=track");
+    const item = st?.item;
+    if (st) $("pauseBtn").textContent = st.is_playing ? "⏸ Pause" : "▶ Resume";
+    if (item && item.uri && item.uri !== lastSeenUri) {
+      lastSeenUri = item.uri;
+      const key = keyOf(item);
+      const i = state.ahead.findIndex(a => a.uri === item.uri);
+      let meta = null;
+      if (i >= 0) { meta = state.ahead[i]; state.ahead.splice(0, i + 1); }
+      if (state.cancelled[item.uri] || isBanned(item.uri, key)) {
+        delete state.cancelled[item.uri];
+        saveState();
+        await sp(`/me/player/next?${devQS()}`, { method: "POST" }).catch(() => {});
+        pollTimer = setTimeout(poll, 1200); return;
+      }
+      markPlayed(item.uri, key);
+      if (state.pins[item.uri]) state.pinLastPlayed[item.uri] = Date.now();
+      current = meta || { uri: item.uri, key, title: item.name, artist: item.artists.map(a => a.name).join(", "),
+        art: item.album?.images?.[1]?.url || item.album?.images?.[0]?.url || "", explicit: !!item.explicit, bucket: "", source: "Not from MixShift" };
+      saveState(); renderNow(); renderUpNext();
+    }
+    if (state.mixOn && !busy && state.ahead.length < state.lookahead) { busy = true; try { await topUp(); } finally { busy = false; } }
+    if (state.useHistory && Date.now() - state.historySyncedAt > 10 * 60e3) syncHistory(false);
+  } catch (e) { if (e.status !== 429) setStatus(e.message, true); }
+  pollTimer = setTimeout(poll, 8000);
+}
+
+// Songs played today on any device (CarPlay, the shop) count as played.
+async function syncHistory(force) {
+  if (!state.useHistory || !state.accessToken) return;
+  if (!force && Date.now() - state.historySyncedAt < 5 * 60e3) return;
+  try {
+    const data = await sp(`/me/player/recently-played?limit=50&after=${startOfToday()}`);
+    for (const it of data?.items || []) if (it.track) markPlayed(it.track.uri, keyOf(it.track), Date.parse(it.played_at));
+    state.historySyncedAt = Date.now(); saveState();
+  } catch (e) { console.warn("history", e); }
+}
+
+/* ---------- devices ---------- */
+async function refreshDevices(showMsg) {
+  if (!state.accessToken) return;
+  try {
+    devices = (await sp("/me/player/devices"))?.devices || [];
+    renderDevices();
+    if (showMsg) setStatus(devices.length ? `Found ${devices.length} device(s).` : "No devices. Open Spotify on your phone or speaker first.", !devices.length);
+  } catch (e) { if (showMsg) setStatus(e.message, true); }
+}
+async function chooseDevice(id) {
+  const d = devices.find(x => x.id === id);
+  state.deviceId = id; state.deviceName = d?.name || ""; saveState();
+  if (!id) return;
+  try {
+    await sp("/me/player", { method: "PUT", body: JSON.stringify({ device_ids: [id], play: !!current }) });
+    setStatus("Playing on " + (d?.name || "device") + ".");
+  } catch (e) { setStatus(e.message, true); }
+}
+
+/* ---------- like / pin / ban ---------- */
+function needCurrent() { if (!current) { setStatus("Nothing playing yet.", true); return false; } return true; }
+function memo(t) { return { uri: t.uri, key: t.key || trackKey(t.title, t.artist), title: t.title, artist: t.artist, art: t.art, explicit: t.explicit, bucket: t.bucket || state.buckets[state.rot.idx]?.name || "" }; }
+async function toggleLike() {
+  if (!needCurrent()) return;
+  const a = normArtist(current.artist.split(",")[0]);
+  if (state.likes[current.uri]) {
+    delete state.likes[current.uri];
+    state.artistBoost[a] = Math.max(0, (state.artistBoost[a] || 1) - 1);
+    saveState(); renderNow(); setStatus("Like removed."); return;
+  }
+  state.likes[current.uri] = memo(current);
+  state.artistBoost[a] = (state.artistBoost[a] || 0) + 1;
+  saveState(); renderNow();
+  try {
+    await sp(`/me/tracks?ids=${current.uri.split(":").pop()}`, { method: "PUT" });
+    setStatus("Liked: saved to your Spotify library and boosted " + current.artist.split(",")[0] + ".");
+  } catch (e) { setStatus("Liked in MixShift (Spotify library save failed: " + e.message + ").", true); }
+}
+function togglePin() {
+  if (!needCurrent()) return;
+  if (state.pins[current.uri]) { delete state.pins[current.uri]; setStatus("Unpinned."); }
+  else { state.pins[current.uri] = memo(current); setStatus("Pinned to " + (state.pins[current.uri].bucket || "this bucket") + "."); }
+  saveState(); renderNow();
+}
+async function banCurrent() {
+  if (!needCurrent() || busy) return;
+  const m = memo(current);
+  state.bans[m.uri] = m; state.bannedKeys[m.key] = true;
+  delete state.likes[m.uri]; delete state.pins[m.uri];
+  saveState();
+  setStatus(`Banned "${m.title}". Skipping…`);
+  if (state.mixOn && state.ahead.length) {
+    try { await sp(`/me/player/next?${devQS()}`, { method: "POST" }); setTimeout(poll, 800); }
+    catch (e) { setStatus(e.message, true); }
+  } else await startMix();
+}
+
+/* ---------- buckets ---------- */
+function addBucket() {
+  const name = $("newBucketName").value.trim();
+  const artists = $("newBucketArtists").value.split(",").map(s => s.trim()).filter(Boolean);
+  if (!name || !artists.length) return;
+  state.buckets.push({ id: uid(), name, artists });
+  $("newBucketName").value = ""; $("newBucketArtists").value = "";
+  saveState(); renderBuckets();
+}
+function editBucket(id) {
+  const b = state.buckets.find(x => x.id === id); if (!b) return;
+  const name = prompt("Bucket name", b.name); if (name === null) return;
+  const artists = prompt("Seed artists, comma-separated", b.artists.join(", ")); if (artists === null) return;
+  const old = b.name;
+  b.name = name.trim() || b.name;
+  const list = artists.split(",").map(s => s.trim()).filter(Boolean);
+  if (list.length) b.artists = list;
+  if (old !== b.name) for (const k of ["likes", "pins"]) for (const v of Object.values(state[k])) if (v.bucket === old) v.bucket = b.name;
+  saveState(); renderBuckets();
+}
+function moveBucket(id, dir) {
+  const i = state.buckets.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= state.buckets.length) return;
+  const cur = state.buckets[state.rot.idx];
+  [state.buckets[i], state.buckets[j]] = [state.buckets[j], state.buckets[i]];
+  state.rot.idx = Math.max(0, state.buckets.indexOf(cur));
+  saveState(); renderBuckets();
+}
+function removeBucket(id) {
+  const b = state.buckets.find(x => x.id === id);
+  if (!b || state.buckets.length < 2 || !confirm(`Remove "${b.name}"?`)) return;
+  const cur = state.buckets[state.rot.idx];
+  state.buckets = state.buckets.filter(x => x.id !== id);
+  state.rot.idx = Math.max(0, state.buckets.indexOf(cur));
+  saveState(); renderBuckets();
+}
+async function jumpBucket(id) {
+  state.rot.idx = Math.max(0, state.buckets.findIndex(x => x.id === id));
+  state.rot.count = 0; state.rot.pinDone = false; state.rot.target = randInt(...blockRange());
+  saveState(); showTab("player"); await startMix();
+}
+
+/* ---------- profiles ---------- */
+function switchProfile(id) {
+  saveState();
+  shared.activeProfile = id; saveShared();
+  state = loadProfile(id); current = null; lastSeenUri = null; devices = [];
+  renderAll(); setStatus("Switched to " + (shared.profiles.find(p => p.id === id)?.name || id) + ".");
+  if (state.accessToken) { refreshDevices(false); poll(); }
+}
+function addProfile() {
+  const name = (prompt("Profile name") || "").trim(); if (!name) return;
+  const id = uid();
+  shared.profiles.push({ id, name }); saveShared();
+  localStorage.setItem(LS_PROFILE(id), JSON.stringify(newProfile()));
+  switchProfile(id);
+}
+function renameProfile() {
+  const p = shared.profiles.find(x => x.id === shared.activeProfile);
+  const name = (prompt("Rename profile", p.name) || "").trim(); if (!name) return;
+  p.name = name; saveShared(); renderProfiles();
+}
+function deleteProfile() {
+  if (shared.profiles.length < 2) { alert("Keep at least one profile."); return; }
+  const p = shared.profiles.find(x => x.id === shared.activeProfile);
+  if (!confirm(`Delete profile "${p.name}" and all its likes, pins and bans on this device?`)) return;
+  localStorage.removeItem(LS_PROFILE(p.id));
+  shared.profiles = shared.profiles.filter(x => x.id !== p.id);
+  shared.activeProfile = shared.profiles[0].id; saveShared();
+  state = loadProfile(shared.activeProfile); current = null; renderAll();
+}
+
+/* ---------- settings / keys / backup ---------- */
+function saveSettings() {
+  state.blockMin = Math.max(1, Math.min(15, parseInt($("blockMin").value, 10) || 4));
+  state.blockMax = Math.max(state.blockMin, Math.min(15, parseInt($("blockMax").value, 10) || state.blockMin));
+  state.lookahead = Math.max(1, Math.min(10, parseInt($("lookahead").value, 10) || 4));
+  state.preferExplicit = $("preferExplicit").checked;
+  state.useHistory = $("useHistory").checked;
+  saveState(); renderSettings(); renderUpNext();
+}
+function saveKeysAndConnect() {
+  shared.clientId = $("spotifyClientId").value.trim();
+  shared.lastfmKey = $("lastfmKey").value.trim();
+  saveShared();
+  if (!shared.clientId) { $("setupStatus").textContent = "Paste your Spotify Client ID."; return; }
+  startSpotifyAuth();
+}
+function clearToday() {
+  if (!confirm("Forget what played today, so songs can repeat?")) return;
+  state.log = { date: todayStr(), uris: {}, keys: {} };
+  state.historySyncedAt = Date.now() + 864e5; // don't pull today's history back in
+  saveState(); renderMemory();
+}
+function exportBackup() {
+  const strip = p => { const c = { ...p }; delete c.accessToken; delete c.refreshToken; delete c.tokenExpiry; return c; };
+  const out = { app: "MixShift", version: APP_VERSION, exported: new Date().toISOString(),
+    shared: { clientId: shared.clientId, lastfmKey: shared.lastfmKey, profiles: shared.profiles },
+    profiles: Object.fromEntries(shared.profiles.map(p => [p.id, strip(p.id === shared.activeProfile ? state : loadProfile(p.id))])) };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
+  a.download = `mixshift-backup-${todayStr()}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function importBackup(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== "MixShift") throw new Error("Not a MixShift backup.");
+    if (!confirm("Restore this backup? It replaces buckets, likes, pins and bans for the profiles in it. Spotify sign-ins on this device are kept.")) return;
+    for (const p of data.shared.profiles) {
+      if (!shared.profiles.some(x => x.id === p.id)) shared.profiles.push(p);
+      const existing = loadProfile(p.id);
+      const merged = Object.assign(newProfile(), data.profiles[p.id] || {}, { accessToken: existing.accessToken, refreshToken: existing.refreshToken, tokenExpiry: existing.tokenExpiry });
+      localStorage.setItem(LS_PROFILE(p.id), JSON.stringify(merged));
+    }
+    shared.clientId = shared.clientId || data.shared.clientId || ""; shared.lastfmKey = shared.lastfmKey || data.shared.lastfmKey || "";
+    saveShared(); state = loadProfile(shared.activeProfile); renderAll();
+    $("setupStatus").textContent = "Backup restored.";
+  } catch (e) { $("setupStatus").textContent = "Restore failed: " + e.message; }
+  $("importFile").value = "";
+}
+
+/* ---------- rendering ---------- */
+function showTab(tab) {
+  for (const t of ["player", "buckets", "memory", "setup"]) { $("view-" + t).classList.toggle("hidden", t !== tab); $("tab-" + t).classList.toggle("active", t === tab); }
+  if (tab === "buckets") renderBuckets();
+  if (tab === "memory") renderMemory();
+  if (tab === "player") refreshDevices(false);
+}
+function renderNow() {
+  if (!current) return;
+  if (current.art) $("art").src = current.art; else $("art").removeAttribute("src");
+  $("trackTitle").textContent = current.title;
+  $("trackArtist").textContent = current.artist;
+  $("bucketBadge").textContent = current.bucket || ""; $("bucketBadge").classList.toggle("hidden", !current.bucket);
+  $("explicitBadge").classList.toggle("hidden", !current.explicit);
+  $("sourceBadge").textContent = current.source || ""; $("sourceBadge").classList.toggle("hidden", !current.source);
+  $("likeBtn").classList.toggle("liked", !!state.likes[current.uri]);
+  $("pinBtn").classList.toggle("pinned", !!state.pins[current.uri]);
+  $("likeBtn").textContent = state.likes[current.uri] ? "👍 Liked" : "👍 Like";
+  $("pinBtn").textContent = state.pins[current.uri] ? "📌 Pinned" : "📌 Pin";
+}
+function renderUpNext() {
+  const r = state.rot, b = state.buckets[r.idx], next = state.buckets[(r.idx + 1) % state.buckets.length];
+  $("blockProgress").textContent = b ? `${b.name} ${r.count}/${r.target || "?"} → ${next?.name || ""}` : "";
+  $("upNext").innerHTML = state.ahead.length
+    ? `<div class="label" style="margin-bottom:2px;">Queued on Spotify</div>` + state.ahead.map(a => `<div class="list-item"><div class="grow"><div>${esc(a.title)}</div><div class="muted">${esc(a.artist)}</div></div><span class="badge bucket">${esc(a.bucket)}</span></div>`).join("")
+    : `<div class="muted">Nothing queued yet.</div>`;
+  $("startBtn").textContent = state.mixOn ? "▶ Restart Mix" : "▶ Start Mix";
+}
+function renderDevices() {
+  const sel = $("deviceSelect");
+  const opts = devices.map(d => `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.type)})${d.is_active ? " · active" : ""}</option>`);
+  if (state.deviceId && !devices.some(d => d.id === state.deviceId)) opts.unshift(`<option value="${esc(state.deviceId)}">${esc(state.deviceName || "Last used device")} (not seen now)</option>`);
+  opts.unshift(`<option value="">Whatever is active in Spotify</option>`);
+  sel.innerHTML = opts.join("");
+  sel.value = state.deviceId || "";
+  $("deviceHint").classList.toggle("hidden", devices.length > 0);
+}
+function renderBuckets() {
+  $("bucketList").innerHTML = state.buckets.map((b, i) => `
+    <div class="bucket-item ${i === state.rot.idx ? "current" : ""}">
+      <div class="bname" style="font-weight:700;">${esc(b.name)}${i === state.rot.idx ? " · now" : ""}</div>
+      <div class="muted">${esc(b.artists.join(", "))}</div>
+      <div class="muted">${Object.values(state.pins).filter(p => p.bucket === b.name).length} pinned · ${Object.values(state.likes).filter(p => p.bucket === b.name).length} liked</div>
+      <div class="row" style="margin-top:8px;gap:6px;">
+        <button class="small primary" data-act="play" data-id="${esc(b.id)}">▶ Play</button>
+        <button class="small" data-act="edit" data-id="${esc(b.id)}">Edit</button>
+        <button class="small" data-act="up" data-id="${esc(b.id)}">↑</button>
+        <button class="small" data-act="down" data-id="${esc(b.id)}">↓</button>
+        ${state.buckets.length > 1 ? `<button class="small danger" data-act="del" data-id="${esc(b.id)}">Remove</button>` : ""}
+      </div>
+    </div>`).join("");
+}
+function renderMemory() {
+  const draw = (id, type) => {
+    const items = Object.values(state[type]);
+    $(id).innerHTML = items.length ? items.map(it => `
+      <div class="list-item"><div class="grow"><div><strong>${esc(it.title)}</strong></div><div class="muted">${esc(it.artist)}${it.bucket ? " · " + esc(it.bucket) : ""}</div></div>
+      <button class="small" data-act="rm" data-type="${type}" data-uri="${esc(it.uri)}">Remove</button></div>`).join("")
+      : `<div class="muted">None yet.</div>`;
+  };
+  draw("pinsList", "pins"); draw("likesList", "likes"); draw("bansList", "bans");
+  ensureToday();
+  $("todayInfo").textContent = `${Object.keys(state.log.uris).length} songs played today (${state.log.date}). They won't play again until tomorrow.`;
+}
+function renderProfiles() {
+  $("profileSelect").innerHTML = shared.profiles.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  $("profileSelect").value = shared.activeProfile;
+}
+function renderSettings() {
+  $("blockMin").value = state.blockMin; $("blockMax").value = state.blockMax; $("lookahead").value = state.lookahead;
+  $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory;
+  $("spotifyClientId").value = shared.clientId; $("lastfmKey").value = shared.lastfmKey; $("redirectUri").value = getRedirectUri();
+}
+function renderAll() {
+  renderProfiles(); renderSettings(); updateAuthButton(); renderUpNext(); renderDevices();
+  if (current) renderNow();
+  else {
+    $("trackTitle").textContent = "Ready to roll";
+    $("trackArtist").textContent = state.accessToken ? "Pick a device below, then tap Start Mix" : "Tap Connect to sign in to Spotify";
+    $("art").removeAttribute("src");
+    ["bucketBadge", "explicitBadge", "sourceBadge"].forEach(i => $(i).classList.add("hidden"));
+  }
+  $("pasteCard").classList.toggle("hidden", !(navigator.standalone || matchMedia("(display-mode: standalone)").matches));
+}
+
+// One click handler for generated buttons (keeps URIs out of inline JS)
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const { act, id, type, uri } = b.dataset;
+  if (act === "play") jumpBucket(id);
+  else if (act === "edit") editBucket(id);
+  else if (act === "up") moveBucket(id, -1);
+  else if (act === "down") moveBucket(id, 1);
+  else if (act === "del") removeBucket(id);
+  else if (act === "rm") {
+    const it = state[type][uri];
+    if (type === "bans" && it) delete state.bannedKeys[it.key];
+    if (type === "likes" && it) { const a = normArtist(it.artist.split(",")[0]); state.artistBoost[a] = Math.max(0, (state.artistBoost[a] || 1) - 1); }
+    delete state[type][uri]; saveState(); renderMemory();
+  }
+});
+
+/* ---------- Home Screen icon + manifest (generated, so the app stays one file) ---------- */
+function makeIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 180;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0e0e10"; g.fillRect(0, 0, 180, 180);
+  g.fillStyle = "#1db954"; g.beginPath(); g.arc(90, 90, 62, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#0e0e10"; g.font = "bold 64px -apple-system, Segoe UI, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("M", 90, 94);
+  const png = c.toDataURL("image/png");
+  $("touchIcon").href = png;
+  const manifest = { name: "MixShift", short_name: "MixShift", start_url: getRedirectUri(), scope: getRedirectUri(), display: "standalone", background_color: "#0e0e10", theme_color: "#0e0e10", icons: [{ src: png, sizes: "180x180", type: "image/png" }] };
+  $("manifestLink").href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(manifest));
+}
+
+/* ---------- start ---------- */
+$("version").textContent = "v" + APP_VERSION;
+makeIcon();
+ensureToday();
+renderAll();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+handleAuthCallback().then(() => { renderAll(); if (state.accessToken) { refreshDevices(false); syncHistory(true); poll(); } });
+</script>
+</body>
+</html>
