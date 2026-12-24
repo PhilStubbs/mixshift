@@ -239,7 +239,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.2";
+const APP_VERSION = "2.3";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
@@ -816,19 +816,54 @@ function addBucket() {
   $("newBucketName").value = ""; $("newBucketArtists").value = ""; $("newBucketSongs").value = "";
   saveState(); renderBuckets();
 }
+// Inline editor: works on a draft copy, applied on Save
+let editDraft = null; // { id, name, artists: [], songs: [] }
 function editBucket(id) {
   const b = state.buckets.find(x => x.id === id); if (!b) return;
-  const name = prompt("Bucket name", b.name); if (name === null) return;
-  const artists = prompt("Seed artists, comma-separated", b.artists.join(", ")); if (artists === null) return;
-  const songsIn = prompt("Seed songs: Song - Artist, separated by ; (leave empty for none)", songsText(b)); if (songsIn === null) return;
-  const songs = parseSongs(songsIn);
-  if (songsIn.trim() && !songs.length) { alert('Write seed songs as "Song - Artist", separated by ;'); return; }
+  editDraft = { id, name: b.name, artists: [...b.artists], songs: (b.songs || []).map(s => ({ ...s })) };
+  renderBuckets();
+  $("ed-name")?.scrollIntoView({ block: "center" });
+}
+function editAddArtist() {
+  const names = $("ed-artist").value.split(",").map(s => s.trim()).filter(Boolean);
+  for (const n of names) if (!editDraft.artists.some(a => normArtist(a) === normArtist(n))) editDraft.artists.push(n);
+  renderBuckets(); $("ed-artist").focus();
+}
+function editAddSong() {
+  const title = $("ed-song").value.trim(), artist = $("ed-song-artist").value.trim();
+  if (!title || !artist) { $("ed-msg").textContent = "Fill in both the song and the artist."; return; }
+  if (!editDraft.songs.some(s => trackKey(s.title, s.artist) === trackKey(title, artist))) editDraft.songs.push({ title, artist });
+  renderBuckets(); $("ed-song").focus();
+}
+function editSave() {
+  const b = state.buckets.find(x => x.id === editDraft.id); if (!b) { editDraft = null; return renderBuckets(); }
+  if (!editDraft.artists.length && !editDraft.songs.length) { $("ed-msg").textContent = "Keep at least one seed artist or seed song."; return; }
   const old = b.name;
-  b.name = name.trim() || b.name;
-  const list = artists.split(",").map(s => s.trim()).filter(Boolean);
-  if (list.length || songs.length) { b.artists = list; b.songs = songs; }
+  b.name = editDraft.name.trim() || b.name;
+  b.artists = editDraft.artists; b.songs = editDraft.songs;
   if (old !== b.name) for (const k of ["likes", "pins"]) for (const v of Object.values(state[k])) if (v.bucket === old) v.bucket = b.name;
-  saveState(); renderBuckets();
+  editDraft = null; saveState(); renderBuckets();
+}
+function bucketEditorHtml() {
+  const d = editDraft;
+  const row = (text, act, i) => `<div class="list-item"><div class="grow"><div>${esc(text)}</div></div><button class="small danger" data-act="${act}" data-i="${i}">✕</button></div>`;
+  return `
+    <div class="bucket-item">
+      <label>Bucket name</label>
+      <input id="ed-name" value="${esc(d.name)}" oninput="editDraft.name = this.value" />
+      <label style="display:block;margin-top:10px;">Seed artists</label>
+      ${d.artists.map((a, i) => row(a, "ed-rm-artist", i)).join("") || `<div class="muted">None.</div>`}
+      <div class="row" style="gap:6px;margin-top:6px;"><input id="ed-artist" class="grow" placeholder="Add artist(s), comma-separated" /><button class="small" data-act="ed-add-artist">+ Add</button></div>
+      <label style="display:block;margin-top:10px;">🌱 Seed songs</label>
+      ${d.songs.map((s, i) => row(s.title + " - " + s.artist, "ed-rm-song", i)).join("") || `<div class="muted">None.</div>`}
+      <input id="ed-song" placeholder="Song title" style="margin-top:6px;" />
+      <div class="row" style="gap:6px;"><input id="ed-song-artist" class="grow" placeholder="Artist" /><button class="small" data-act="ed-add-song">+ Add</button></div>
+      <div id="ed-msg" class="status err"></div>
+      <div class="row" style="margin-top:8px;gap:6px;">
+        <button class="small primary" data-act="ed-save">Save</button>
+        <button class="small" data-act="ed-cancel">Cancel</button>
+      </div>
+    </div>`;
 }
 function moveBucket(id, dir) {
   const i = state.buckets.findIndex(x => x.id === id), j = i + dir;
@@ -970,7 +1005,7 @@ function renderDevices() {
   $("deviceHint").classList.toggle("hidden", devices.length > 0);
 }
 function renderBuckets() {
-  $("bucketList").innerHTML = state.buckets.map((b, i) => `
+  $("bucketList").innerHTML = state.buckets.map((b, i) => editDraft?.id === b.id ? bucketEditorHtml() : `
     <div class="bucket-item ${i === state.rot.idx ? "current" : ""}">
       <div class="bname" style="font-weight:700;">${esc(b.name)}${i === state.rot.idx ? " · now" : ""}</div>
       <div class="muted">${esc(b.artists.join(", "))}</div>
@@ -1024,6 +1059,12 @@ document.addEventListener("click", e => {
   const { act, id, type, uri } = b.dataset;
   if (act === "play") jumpBucket(id);
   else if (act === "edit") editBucket(id);
+  else if (act === "ed-rm-artist") { editDraft.artists.splice(+b.dataset.i, 1); renderBuckets(); }
+  else if (act === "ed-rm-song") { editDraft.songs.splice(+b.dataset.i, 1); renderBuckets(); }
+  else if (act === "ed-add-artist") editAddArtist();
+  else if (act === "ed-add-song") editAddSong();
+  else if (act === "ed-save") editSave();
+  else if (act === "ed-cancel") { editDraft = null; renderBuckets(); }
   else if (act === "up") moveBucket(id, -1);
   else if (act === "down") moveBucket(id, 1);
   else if (act === "del") removeBucket(id);
