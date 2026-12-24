@@ -194,8 +194,6 @@
     <div class="card">
       <label>Spotify Client ID</label>
       <input id="spotifyClientId" placeholder="From developer.spotify.com → your app" autocomplete="off" autocapitalize="off" spellcheck="false" />
-      <label>Last.fm API key</label>
-      <input id="lastfmKey" placeholder="From last.fm/api/account/create" autocomplete="off" autocapitalize="off" spellcheck="false" />
       <label>Redirect URI (add this exact text in the Spotify dashboard)</label>
       <input id="redirectUri" readonly onclick="this.select()" />
       <button class="primary" style="width:100%;" onclick="saveKeysAndConnect()">Save & Connect Spotify</button>
@@ -223,7 +221,7 @@
       <b>First-time setup</b><br>
       1. At developer.spotify.com, open your app's settings and add the Redirect URI above.<br>
       2. Under User Management, add each person's Spotify email (Development Mode allows a few users).<br>
-      3. Paste the Client ID and Last.fm key above, then tap Save &amp; Connect.<br>
+      3. Paste the Client ID above, then tap Save &amp; Connect. (Finding similar artists uses Deezer, which needs no key.)<br>
       4. In Safari tap Share → Add to Home Screen.
     </div>
   </div>
@@ -238,7 +236,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.0";
+const APP_VERSION = "2.1";
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
 const DEFAULT_BUCKETS = [
@@ -298,12 +296,12 @@ function loadShared() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(LS_SHARED)); } catch (e) {}
   if (!s) {
-    s = { clientId: "", lastfmKey: "", profiles: [{ id: "me", name: "Me" }, { id: "her", name: "Her" }], activeProfile: "me" };
+    s = { clientId: "", profiles: [{ id: "me", name: "Me" }, { id: "her", name: "Her" }], activeProfile: "me" };
     // carry keys and lists over from v1 if present
     try {
       const old = JSON.parse(localStorage.getItem(LS_OLD));
       if (old) {
-        s.clientId = old.clientId || ""; s.lastfmKey = old.lastfmKey || "";
+        s.clientId = old.clientId || "";
         const p = newProfile();
         p.buckets = (old.buckets || DEFAULT_BUCKETS).map(b => ({ id: uid(), name: b.name, artists: b.artists }));
         for (const k of ["likes", "pins", "bans"]) {
@@ -337,7 +335,8 @@ let lastSeenUri = null;
 let devices = [];
 let busy = false;
 let pollTimer = null;
-const lfmCache = {};         // in-memory Last.fm cache for this session
+const dzCache = {};          // in-memory Deezer cache for this session
+const LS_DZ_IDS = "mixshift_deezer_ids";
 
 /* ---------- daily no-repeat log ---------- */
 function ensureToday() {
@@ -491,15 +490,37 @@ function collapseVersions(items) {
   return Object.values(groups).map(bestVersion);
 }
 
-/* ---------- Last.fm discovery ---------- */
-async function lastfm(method, artist) {
-  const ck = method + "|" + artist.toLowerCase();
-  if (lfmCache[ck]) return lfmCache[ck];
-  const url = `https://ws.audioscrobbler.com/2.0/?method=${method}&artist=${encodeURIComponent(artist)}&autocorrect=1&limit=30&api_key=${encodeURIComponent(shared.lastfmKey)}&format=json`;
-  const data = await (await fetch(url)).json();
-  if (data.error) throw new Error("Last.fm: " + data.message);
-  lfmCache[ck] = data;
-  return data;
+/* ---------- Deezer discovery (free, no key) ---------- */
+// Deezer's API sends no CORS headers, so it is called with JSONP (a <script> tag).
+function deezer(path) {
+  if (dzCache[path]) return Promise.resolve(dzCache[path]);
+  return new Promise((resolve, reject) => {
+    const cb = "dz_" + uid();
+    const s = document.createElement("script");
+    const done = () => { clearTimeout(timer); delete window[cb]; s.remove(); };
+    const timer = setTimeout(() => { done(); reject(new Error("Deezer timed out")); }, 8000);
+    window[cb] = data => { done(); if (data?.error) reject(new Error("Deezer: " + (data.error.message || "error"))); else { dzCache[path] = data; resolve(data); } };
+    s.onerror = () => { done(); reject(new Error("Deezer unreachable")); };
+    s.src = "https://api.deezer.com" + path + (path.includes("?") ? "&" : "?") + "output=jsonp&callback=" + cb;
+    document.head.appendChild(s);
+  });
+}
+// Artist name -> Deezer id. Exact name match, most fans wins. Kept between visits.
+async function deezerArtistId(name) {
+  const ids = JSON.parse(localStorage.getItem(LS_DZ_IDS) || "{}");
+  const k = normArtist(name);
+  if (ids[k]) return ids[k];
+  const res = await deezer("/search/artist?limit=10&q=" + encodeURIComponent(name));
+  const exact = (res.data || []).filter(a => normArtist(a.name) === k).sort((a, b) => (b.nb_fan || 0) - (a.nb_fan || 0));
+  const id = exact[0]?.id || null;
+  if (id) { ids[k] = id; localStorage.setItem(LS_DZ_IDS, JSON.stringify(ids)); }
+  return id;
+}
+async function deezerRelated(id) { return ((await deezer(`/artist/${id}/related?limit=25`)).data || []).map(a => ({ id: a.id, name: a.name })); }
+async function deezerTop(id) {
+  return ((await deezer(`/artist/${id}/top?limit=50`)).data || [])
+    .map(t => ({ title: t.title_short || t.title, artist: t.artist?.name || "" }))
+    .filter(t => t.title && t.artist);
 }
 
 /* ---------- the rotation engine ---------- */
@@ -542,18 +563,19 @@ async function candidate(bucket) {
   if (likes.length && Math.random() < 0.2) return { meta: pick(likes), source: "👍 Liked" };
 
   const seed = pick(bucketArtistsWeighted(bucket));
-  if (shared.lastfmKey) {
-    try {
-      let artist = seed, source = seed;
+  try {
+    const seedId = await deezerArtistId(seed);
+    if (seedId) {
+      let artistId = seedId, source = seed;
       if (Math.random() < 0.55) {
-        const sim = (await lastfm("artist.getsimilar", seed))?.similarartists?.artist || [];
-        if (sim.length) { artist = pick(sim.slice(0, 20)).name; source = "Like " + seed; }
+        const rel = await deezerRelated(seedId);
+        if (rel.length) { const r = pick(rel.slice(0, 12)); artistId = r.id; source = "Like " + seed; }
       }
-      const tops = (await lastfm("artist.gettoptracks", artist))?.toptracks?.track || [];
-      const fresh = tops.filter(t => { const k = trackKey(t.name, artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
-      if (fresh.length) { const t = pick(fresh.slice(0, 25)); return { title: t.name, artist: t.artist?.name || artist, source }; }
-    } catch (e) { console.warn(e); }
-  }
+      const tops = await deezerTop(artistId);
+      const fresh = tops.filter(t => { const k = trackKey(t.title, t.artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
+      if (fresh.length) { const t = pick(fresh.slice(0, 30)); return { title: t.title, artist: t.artist, source }; }
+    }
+  } catch (e) { console.warn("Deezer", e); }
   return { artistOnly: seed, source: seed };
 }
 
@@ -832,7 +854,6 @@ function saveSettings() {
 }
 function saveKeysAndConnect() {
   shared.clientId = $("spotifyClientId").value.trim();
-  shared.lastfmKey = $("lastfmKey").value.trim();
   saveShared();
   if (!shared.clientId) { $("setupStatus").textContent = "Paste your Spotify Client ID."; return; }
   startSpotifyAuth();
@@ -846,7 +867,7 @@ function clearToday() {
 function exportBackup() {
   const strip = p => { const c = { ...p }; delete c.accessToken; delete c.refreshToken; delete c.tokenExpiry; return c; };
   const out = { app: "MixShift", version: APP_VERSION, exported: new Date().toISOString(),
-    shared: { clientId: shared.clientId, lastfmKey: shared.lastfmKey, profiles: shared.profiles },
+    shared: { clientId: shared.clientId, profiles: shared.profiles },
     profiles: Object.fromEntries(shared.profiles.map(p => [p.id, strip(p.id === shared.activeProfile ? state : loadProfile(p.id))])) };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
@@ -865,7 +886,7 @@ async function importBackup(file) {
       const merged = Object.assign(newProfile(), data.profiles[p.id] || {}, { accessToken: existing.accessToken, refreshToken: existing.refreshToken, tokenExpiry: existing.tokenExpiry });
       localStorage.setItem(LS_PROFILE(p.id), JSON.stringify(merged));
     }
-    shared.clientId = shared.clientId || data.shared.clientId || ""; shared.lastfmKey = shared.lastfmKey || data.shared.lastfmKey || "";
+    shared.clientId = shared.clientId || data.shared.clientId || "";
     saveShared(); state = loadProfile(shared.activeProfile); renderAll();
     $("setupStatus").textContent = "Backup restored.";
   } catch (e) { $("setupStatus").textContent = "Restore failed: " + e.message; }
@@ -943,7 +964,7 @@ function renderProfiles() {
 function renderSettings() {
   $("blockMin").value = state.blockMin; $("blockMax").value = state.blockMax; $("lookahead").value = state.lookahead;
   $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory;
-  $("spotifyClientId").value = shared.clientId; $("lastfmKey").value = shared.lastfmKey; $("redirectUri").value = getRedirectUri();
+  $("spotifyClientId").value = shared.clientId; $("redirectUri").value = getRedirectUri();
 }
 function renderAll() {
   renderProfiles(); renderSettings(); updateAuthButton(); renderUpNext(); renderDevices();

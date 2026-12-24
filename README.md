@@ -9,15 +9,14 @@ The whole app is the single file `index.html`. It has no server and no build ste
 1. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard), open the MixShift app.
    - Under Redirect URIs, add the GitHub Pages address exactly as the Setup tab shows it, for example `https://philstubbs.github.io/mixshift/`.
    - Under User Management, add both Spotify accounts. Development Mode only plays for people on this list.
-2. Get a Last.fm API key at https://www.last.fm/api/account/create.
-3. Open the page in Safari, go to Setup, paste the Client ID and the Last.fm key, then tap Save & Connect.
-4. In Safari, tap Share, then Add to Home Screen.
+2. Open the page in Safari, go to Setup, paste the Client ID, then tap Save & Connect.
+3. In Safari, tap Share, then Add to Home Screen.
 
-Neither key is a password. The Client ID is designed to be public (PKCE, no client secret) and the Last.fm key is read-only. They are typed in on each phone and are not kept in this repo.
+The Client ID is not a password. It is designed to be public (PKCE, no client secret). It is typed in on each phone and is not kept in this repo.
 
 ## How it picks songs
 
-- **Discovery:** Last.fm `artist.getsimilar` and `artist.gettoptracks`, starting from the bucket's seed artists. Spotify removed its own recommendations, related-artists and top-tracks for new apps.
+- **Discovery:** Deezer's free public API (`/artist/{id}/related` and `/artist/{id}/top`), starting from the bucket's seed artists. No key or account needed. Deezer sends no CORS headers, so it is called with JSONP. Spotify removed its own recommendations and related-artists for new apps, and Last.fm now requires a paid Pro subscription for API keys.
 - **Matching:** Spotify `/v1/search` with `limit=10`, keeping only results by the same artist and with the same song title.
 - **Uncensored rule:** when several versions of the same song come back, the `explicit: true` version wins.
 - **Playback:** the first song starts with `PUT /me/player/play`. After that the app keeps a few songs queued ahead with `POST /me/player/queue`, so playback carries on while the phone is locked.
