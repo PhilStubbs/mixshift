@@ -22,6 +22,15 @@ The Client ID is not a password. It is designed to be public (PKCE, no client se
 - **Playback:** the first song starts with `PUT /me/player/play`. After that the app keeps a few songs queued ahead with `POST /me/player/queue`, so playback carries on while the phone is locked.
 - **No repeats:** a "played today" log, plus `GET /me/player/recently-played`, so songs played today on CarPlay or the shop speakers count as well. The log resets at midnight.
 
+## Seed songs
+
+A bucket can also have seed songs, written as `Song - Artist` and separated by `;`, for example `Plush - Stone Temple Pilots`. Use one when you only like one song by an artist.
+
+- The song itself plays in about half the blocks of its bucket. Like every song, it plays at most once a day.
+- It also steers the bucket toward artists Deezer lists as related to that artist.
+- That artist's other songs never play, unless you also list the artist under Seed artists.
+- A bucket can have only seed songs and no seed artists.
+
 ## Buttons
 
 - **Like:** saves the song to your Spotify library and makes that artist come up more often in its bucket.

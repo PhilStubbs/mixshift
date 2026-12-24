@@ -151,6 +151,9 @@
       <input id="newBucketName" placeholder="e.g. 90s Grunge" />
       <label>Seed artists (comma-separated)</label>
       <input id="newBucketArtists" placeholder="e.g. Pearl Jam, Soundgarden, Alice In Chains" />
+      <label>Seed songs (optional): Song - Artist, separated by ;</label>
+      <input id="newBucketSongs" placeholder="e.g. Plush - Stone Temple Pilots; Black Hole Sun - Soundgarden" />
+      <div class="help" style="margin:4px 0 8px;">A seed song plays now and then and steers the bucket toward similar artists. That artist's other songs never play, unless you also list the artist above.</div>
       <button class="primary" style="width:100%;" onclick="addBucket()">+ Add Bucket</button>
     </div>
   </div>
@@ -236,7 +239,8 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.1";
+const APP_VERSION = "2.2";
+const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
 const DEFAULT_BUCKETS = [
@@ -281,7 +285,7 @@ function newProfile() {
     blockMin: 4, blockMax: 5, lookahead: 4, preferExplicit: true, useHistory: true,
     deviceId: "", deviceName: "",
     buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
-    rot: { idx: 0, count: 0, target: 0, pinDone: false },
+    rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false },
     mixOn: false,
     ahead: [],        // tracks we queued on Spotify that haven't started yet
     cancelled: {},    // uri -> ts: queued tracks to auto-skip (after Shift or Ban)
@@ -525,20 +529,39 @@ async function deezerTop(id) {
 
 /* ---------- the rotation engine ---------- */
 function blockRange() { const lo = Math.max(1, Math.min(state.blockMin, state.blockMax)); return [lo, Math.max(lo, state.blockMin, state.blockMax)]; }
+// Artists that are only in a bucket through a seed song: play that one song, never their other songs.
+function songOnlyArtists(bucket) {
+  const full = new Set(bucket.artists.map(normArtist));
+  return new Set((bucket.songs || []).map(s => normArtist(s.artist)).filter(k => !full.has(k)));
+}
 function bucketArtistsWeighted(bucket) {
-  // seed artists, plus artists you liked in this bucket; each weighted by likes
+  // seed artists, plus artists you liked in this bucket; each weighted by likes.
+  // Seed songs add an entry that only ever leads to *related* artists.
+  const only = songOnlyArtists(bucket);
   const names = new Map();
   for (const a of bucket.artists) names.set(normArtist(a), a);
-  for (const l of Object.values(state.likes)) if (l.bucket === bucket.name) { const a = l.artist.split(",")[0].trim(); names.set(normArtist(a), a); }
+  for (const l of Object.values(state.likes)) if (l.bucket === bucket.name) {
+    const a = l.artist.split(",")[0].trim(), k = normArtist(a);
+    if (!only.has(k)) names.set(k, a);
+  }
   const pool = [];
-  for (const [k, a] of names) { const w = 1 + Math.min(state.artistBoost[k] || 0, 5) * 2; for (let i = 0; i < w; i++) pool.push(a); }
+  for (const [k, a] of names) { const w = 1 + Math.min(state.artistBoost[k] || 0, 5) * 2; for (let i = 0; i < w; i++) pool.push({ name: a }); }
+  for (const s of bucket.songs || []) for (let i = 0; i < 2; i++) pool.push({ name: s.artist, song: s });
   return pool;
 }
+// "Song - Artist; Song - Artist" (also "Song by Artist", or one per line)
+function parseSongs(str) {
+  return String(str || "").split(/[;\n]/).map(s => s.trim()).filter(Boolean).map(s => {
+    const m = s.match(/^(.+)\s+(?:-|–|—|by)\s+(.+)$/i);
+    return m ? { title: m[1].trim(), artist: m[2].trim() } : null;
+  }).filter(Boolean);
+}
+function songsText(b) { return (b.songs || []).map(s => s.title + " - " + s.artist).join("; "); }
 function advanceRotation(force) {
   const r = state.rot;
   if (force || !r.target || r.count >= r.target) {
     if (r.target) r.idx = (r.idx + 1) % state.buckets.length;
-    r.count = 0; r.pinDone = false;
+    r.count = 0; r.pinDone = false; r.songDone = false;
     r.target = randInt(...blockRange());
   }
   if (r.idx >= state.buckets.length) r.idx = 0;
@@ -558,25 +581,35 @@ async function candidate(bucket) {
       return { meta: pins[0], source: "📌 Pinned" };
     }
   }
+  // Seed songs: the song itself turns up in about half the blocks of its bucket (still once a day at most)
+  const songs = (bucket.songs || []).filter(s => { const k = trackKey(s.title, s.artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
+  if (songs.length && !r.songDone) {
+    const slotsLeft = Math.max(1, r.target - r.count);
+    if (Math.random() < SEED_SONG_CHANCE / slotsLeft) { r.songDone = true; return { ...pick(songs), source: "🌱 Seed song" }; }
+  }
   // Likes: an occasional replay of something you liked
   const likes = Object.values(state.likes).filter(l => l.bucket === bucket.name && freshMeta(l));
   if (likes.length && Math.random() < 0.2) return { meta: pick(likes), source: "👍 Liked" };
 
+  const only = songOnlyArtists(bucket);
   const seed = pick(bucketArtistsWeighted(bucket));
   try {
-    const seedId = await deezerArtistId(seed);
+    const seedId = await deezerArtistId(seed.name);
     if (seedId) {
-      let artistId = seedId, source = seed;
-      if (Math.random() < 0.55) {
-        const rel = await deezerRelated(seedId);
-        if (rel.length) { const r = pick(rel.slice(0, 12)); artistId = r.id; source = "Like " + seed; }
+      let artistId = seedId, source = seed.name;
+      // A seed song always goes to a related artist: never that artist's other songs
+      if (seed.song || Math.random() < 0.55) {
+        const rel = (await deezerRelated(seedId)).filter(a => !only.has(normArtist(a.name)));
+        if (rel.length) { const r = pick(rel.slice(0, 12)); artistId = r.id; source = seed.song ? `Like "${seed.song.title}"` : "Like " + seed.name; }
+        else if (seed.song) return {};
       }
       const tops = await deezerTop(artistId);
-      const fresh = tops.filter(t => { const k = trackKey(t.title, t.artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
+      const fresh = tops.filter(t => { const k = trackKey(t.title, t.artist); return !only.has(normArtist(t.artist)) && !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
       if (fresh.length) { const t = pick(fresh.slice(0, 30)); return { title: t.title, artist: t.artist, source }; }
     }
   } catch (e) { console.warn("Deezer", e); }
-  return { artistOnly: seed, source: seed };
+  if (seed.song) return {}; // no Spotify artist search for song-only artists
+  return { artistOnly: seed.name, source: seed.name };
 }
 
 async function resolve(cand) {
@@ -586,6 +619,7 @@ async function resolve(cand) {
     return { uri: m.uri, name: m.title, artists: [{ name: m.artist }], album: { images: m.art ? [{ url: m.art }] : [] }, explicit: !!m.explicit, _key: m.key };
   }
   if (cand.title) return await findTrack(cand.title, cand.artist);
+  if (!cand.artistOnly) return null;
   const data = await sp(`/search?type=track&limit=10&q=${encodeURIComponent('artist:"' + cand.artistOnly + '"')}`);
   const items = collapseVersions((data?.tracks?.items || []).filter(t => t.artists?.some(a => normArtist(a.name) === normArtist(cand.artistOnly)))).filter(usable);
   return items.length ? pick(items) : null;
@@ -775,19 +809,24 @@ async function banCurrent() {
 function addBucket() {
   const name = $("newBucketName").value.trim();
   const artists = $("newBucketArtists").value.split(",").map(s => s.trim()).filter(Boolean);
-  if (!name || !artists.length) return;
-  state.buckets.push({ id: uid(), name, artists });
-  $("newBucketName").value = ""; $("newBucketArtists").value = "";
+  const songs = parseSongs($("newBucketSongs").value);
+  if ($("newBucketSongs").value.trim() && !songs.length) { alert('Write seed songs as "Song - Artist", separated by ;'); return; }
+  if (!name || !(artists.length || songs.length)) return;
+  state.buckets.push({ id: uid(), name, artists, songs });
+  $("newBucketName").value = ""; $("newBucketArtists").value = ""; $("newBucketSongs").value = "";
   saveState(); renderBuckets();
 }
 function editBucket(id) {
   const b = state.buckets.find(x => x.id === id); if (!b) return;
   const name = prompt("Bucket name", b.name); if (name === null) return;
   const artists = prompt("Seed artists, comma-separated", b.artists.join(", ")); if (artists === null) return;
+  const songsIn = prompt("Seed songs: Song - Artist, separated by ; (leave empty for none)", songsText(b)); if (songsIn === null) return;
+  const songs = parseSongs(songsIn);
+  if (songsIn.trim() && !songs.length) { alert('Write seed songs as "Song - Artist", separated by ;'); return; }
   const old = b.name;
   b.name = name.trim() || b.name;
   const list = artists.split(",").map(s => s.trim()).filter(Boolean);
-  if (list.length) b.artists = list;
+  if (list.length || songs.length) { b.artists = list; b.songs = songs; }
   if (old !== b.name) for (const k of ["likes", "pins"]) for (const v of Object.values(state[k])) if (v.bucket === old) v.bucket = b.name;
   saveState(); renderBuckets();
 }
@@ -809,7 +848,7 @@ function removeBucket(id) {
 }
 async function jumpBucket(id) {
   state.rot.idx = Math.max(0, state.buckets.findIndex(x => x.id === id));
-  state.rot.count = 0; state.rot.pinDone = false; state.rot.target = randInt(...blockRange());
+  state.rot.count = 0; state.rot.pinDone = false; state.rot.songDone = false; state.rot.target = randInt(...blockRange());
   saveState(); showTab("player"); await startMix();
 }
 
@@ -935,6 +974,7 @@ function renderBuckets() {
     <div class="bucket-item ${i === state.rot.idx ? "current" : ""}">
       <div class="bname" style="font-weight:700;">${esc(b.name)}${i === state.rot.idx ? " · now" : ""}</div>
       <div class="muted">${esc(b.artists.join(", "))}</div>
+      ${(b.songs || []).length ? `<div class="muted">🌱 ${esc(songsText(b))}</div>` : ""}
       <div class="muted">${Object.values(state.pins).filter(p => p.bucket === b.name).length} pinned · ${Object.values(state.likes).filter(p => p.bucket === b.name).length} liked</div>
       <div class="row" style="margin-top:8px;gap:6px;">
         <button class="small primary" data-act="play" data-id="${esc(b.id)}">▶ Play</button>
