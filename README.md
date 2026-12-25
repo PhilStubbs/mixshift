@@ -38,6 +38,14 @@ A bucket can also have seed songs, written as `Song - Artist` and separated by `
 - **Ban:** never plays the song again, in any version, and skips it right away.
 - **Shift Genre Now:** ends the block early. Spotify has no way to remove queued songs, so the ones already queued from the old bucket are skipped automatically when they come up.
 
+## Starting a mix
+
+You don't need to start a song in Spotify first.
+
+- **Start Mix** looks for a Spotify device in this order: whatever is active, then the one picked under "Play on", then the last device MixShift played on.
+- If none is ready, it opens the Spotify app to wake it up. Tap "◀ MixShift" at the top-left to come back, and the mix starts on the phone by itself.
+- **Auto-start** (Setup, on by default): opening MixShift starts the mix when nothing is playing and a device is ready. It leaves a song that is playing alone, and it leaves a pause you made in MixShift in the last 30 minutes alone.
+
 ## Profiles
 
 Each phone keeps its own data. The Me / Her switcher at the top is for sharing one device: each profile has its own Spotify login, buckets, likes, pins, bans and history.

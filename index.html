@@ -179,6 +179,8 @@
         <input id="preferExplicit" type="checkbox" onchange="saveSettings()" /></div>
       <div class="setting"><span>Also skip songs already played today on any device (Spotify history)</span>
         <input id="useHistory" type="checkbox" onchange="saveSettings()" /></div>
+      <div class="setting"><span>Start the mix when I open MixShift<br><span class="muted">Only if nothing is playing and a Spotify device is ready.</span></span>
+        <input id="autoStart" type="checkbox" onchange="saveSettings()" /></div>
     </div>
 
     <div class="card">
@@ -239,7 +241,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.3";
+const APP_VERSION = "2.4";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
@@ -284,6 +286,9 @@ function newProfile() {
     accessToken: "", refreshToken: "", tokenExpiry: 0,
     blockMin: 4, blockMax: 5, lookahead: 4, preferExplicit: true, useHistory: true,
     deviceId: "", deviceName: "",
+    lastDeviceId: "", lastDeviceName: "", // the last device a MixShift song played on
+    autoStart: true,  // start the mix when MixShift opens, if a Spotify device is ready
+    pausedAt: 0,      // when Pause was tapped in MixShift (auto-start leaves a fresh pause alone)
     buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
     rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false },
     mixOn: false,
@@ -339,6 +344,8 @@ let lastSeenUri = null;
 let devices = [];
 let busy = false;
 let pollTimer = null;
+let playDeviceId = "";       // the device the mix is actually playing on right now
+const WAKE_KEY = "mixshift_wake"; // sessionStorage: when we sent you to Spotify to wake it
 const dzCache = {};          // in-memory Deezer cache for this session
 const LS_DZ_IDS = "mixshift_deezer_ids";
 
@@ -469,7 +476,7 @@ async function sp(path, opts = {}, retry = true) {
   }
   return data;
 }
-function devQS() { return state.deviceId ? "device_id=" + encodeURIComponent(state.deviceId) : ""; }
+function devQS() { const id = playDeviceId || state.deviceId; return id ? "device_id=" + encodeURIComponent(id) : ""; }
 
 // Search (limit=10) and pick the best version of the same song: explicit first when asked.
 async function findTrack(title, artist) {
@@ -651,18 +658,43 @@ async function nextPick() {
 }
 
 /* ---------- playback ---------- */
-async function startMix() {
+// Which device to start on: whatever Spotify has active, else the one picked in "Play on",
+// else the last device MixShift played on. null = no device is ready.
+// Right after waking Spotify on this phone, the phone wins (so the car doesn't start the shop speakers).
+async function findStartDevice(preferPhone) {
+  devices = (await sp("/me/player/devices"))?.devices || [];
+  renderDevices();
+  const seen = id => id && devices.find(d => d.id === id);
+  return (preferPhone && devices.find(d => d.type === "Smartphone"))
+    || devices.find(d => d.is_active) || seen(state.deviceId) || seen(state.lastDeviceId) || null;
+}
+// Open the Spotify app so it shows up as a device; the mix starts when you come back.
+function wakeSpotify() {
+  sessionStorage.setItem(WAKE_KEY, String(Date.now()));
+  setStatus("Opening Spotify… then tap ◀ MixShift at the top-left to come back. The mix starts by itself.");
+  location.href = "spotify:";
+}
+async function startMix(opts = {}) {
   if (busy) return; busy = true;
   try {
+    setStatus("Looking for a Spotify device…");
+    const dev = await findStartDevice(opts.preferPhone);
+    if (!dev) {
+      if (opts.noWake) setStatus("No Spotify device is ready. Tap Start Mix to open Spotify.");
+      else wakeSpotify();
+      return;
+    }
     setStatus("Picking a song…");
     await syncHistory(true);
     cancelAhead();
     const t = await nextPick();
+    playDeviceId = dev.id;
     await sp(`/me/player/play?${devQS()}`, { method: "PUT", body: JSON.stringify({ uris: [t.uri] }) });
+    state.lastDeviceId = dev.id; state.lastDeviceName = dev.name; state.pausedAt = 0;
     onStarted(t);
     state.mixOn = true; saveState();
     renderNow(); renderUpNext();
-    setStatus("Mix running. Keep MixShift open now and then so the rotation keeps topping up.");
+    setStatus(`Mix running on ${dev.name}. Keep MixShift open now and then so the rotation keeps topping up.`);
     await topUp();
     setTimeout(poll, 1500);
   } catch (e) { setStatus(e.message, true); }
@@ -678,7 +710,7 @@ async function topUp() {
   let added = 0;
   while (state.mixOn && state.ahead.length < state.lookahead && added < 3) {
     const t = await nextPick();
-    await sp(`/me/player/queue?uri=${encodeURIComponent(t.uri)}${state.deviceId ? "&" + devQS() : ""}`, { method: "POST" });
+    await sp(`/me/player/queue?uri=${encodeURIComponent(t.uri)}${devQS() ? "&" + devQS() : ""}`, { method: "POST" });
     state.ahead.push(t); added++; saveState(); renderUpNext();
   }
 }
@@ -695,8 +727,9 @@ async function skipNow() {
 async function togglePause() {
   try {
     const st = await sp("/me/player");
-    if (st?.is_playing) { await sp(`/me/player/pause?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "▶ Resume"; }
-    else { await sp(`/me/player/play?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "⏸ Pause"; }
+    if (st?.is_playing) { await sp(`/me/player/pause?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "▶ Resume"; state.pausedAt = Date.now(); }
+    else { await sp(`/me/player/play?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "⏸ Pause"; state.pausedAt = 0; }
+    saveState();
   } catch (e) { setStatus(e.message, true); }
 }
 async function shiftGenreNow() {
@@ -713,6 +746,7 @@ async function poll() {
     const st = await sp("/me/player?additional_types=track");
     const item = st?.item;
     if (st) $("pauseBtn").textContent = st.is_playing ? "⏸ Pause" : "▶ Resume";
+    if (st?.device?.id && state.mixOn) playDeviceId = st.device.id; // follows you if you move playback in Spotify
     if (item && item.uri && item.uri !== lastSeenUri) {
       lastSeenUri = item.uri;
       const key = keyOf(item);
@@ -761,6 +795,7 @@ async function chooseDevice(id) {
   const d = devices.find(x => x.id === id);
   state.deviceId = id; state.deviceName = d?.name || ""; saveState();
   if (!id) return;
+  playDeviceId = id; state.lastDeviceId = id; state.lastDeviceName = d?.name || state.lastDeviceName;
   try {
     await sp("/me/player", { method: "PUT", body: JSON.stringify({ device_ids: [id], play: !!current }) });
     setStatus("Playing on " + (d?.name || "device") + ".");
@@ -924,6 +959,7 @@ function saveSettings() {
   state.lookahead = Math.max(1, Math.min(10, parseInt($("lookahead").value, 10) || 4));
   state.preferExplicit = $("preferExplicit").checked;
   state.useHistory = $("useHistory").checked;
+  state.autoStart = $("autoStart").checked;
   saveState(); renderSettings(); renderUpNext();
 }
 function saveKeysAndConnect() {
@@ -1038,7 +1074,7 @@ function renderProfiles() {
 }
 function renderSettings() {
   $("blockMin").value = state.blockMin; $("blockMax").value = state.blockMax; $("lookahead").value = state.lookahead;
-  $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory;
+  $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory; $("autoStart").checked = state.autoStart;
   $("spotifyClientId").value = shared.clientId; $("redirectUri").value = getRedirectUri();
 }
 function renderAll() {
@@ -1094,8 +1130,35 @@ $("version").textContent = "v" + APP_VERSION;
 makeIcon();
 ensureToday();
 renderAll();
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-handleAuthCallback().then(() => { renderAll(); if (state.accessToken) { refreshDevices(false); syncHistory(true); poll(); } });
+// On open, and on coming back from Spotify: start the mix if nothing is playing.
+let lastAutoCheck = 0;
+async function autoStartCheck() {
+  if (!state.accessToken || busy) return;
+  const woke = +(sessionStorage.getItem(WAKE_KEY) || 0);
+  const backFromWake = woke && Date.now() - woke < 3 * 60e3;
+  if (!backFromWake && (!state.autoStart || Date.now() - lastAutoCheck < 60e3)) return;
+  lastAutoCheck = Date.now();
+  try {
+    const st = await sp("/me/player?additional_types=track");
+    if (st?.is_playing) return; // something is already playing: leave it
+    if (!backFromWake && st?.item && state.pausedAt && Date.now() - state.pausedAt < 30 * 60e3) return; // you paused it recently
+    if (backFromWake) {
+      sessionStorage.removeItem(WAKE_KEY);
+      // Spotify can take a few seconds to show up after it opens
+      for (let i = 0; i < 6; i++) {
+        await findStartDevice(true);
+        if (devices.some(d => d.type === "Smartphone")) break;
+        setStatus("Waiting for Spotify to show up…"); await sleep(1500);
+      }
+    }
+    await startMix({ noWake: true, preferPhone: backFromWake });
+  } catch (e) { setStatus(e.message, true); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); autoStartCheck(); } });
+handleAuthCallback().then(async () => {
+  renderAll();
+  if (state.accessToken) { refreshDevices(false); syncHistory(true); await autoStartCheck(); poll(); }
+});
 </script>
 </body>
 </html>
