@@ -1,6 +1,6 @@
 # MixShift
 
-A custom Spotify DJ for iPhone that runs as a web page. It plays genre blocks: 4 to 5 songs from one "vibe bucket", then it moves on to the next bucket. It always picks the uncensored version and never plays the same song twice in one day.
+A custom Spotify DJ for iPhone that runs as a web page. It plays genre blocks: 4 to 5 songs from one "vibe bucket", then it moves on to another bucket picked at random (never the same one twice in a row). It always picks the uncensored version and never plays the same song twice in one day.
 
 The whole app is the single file `index.html`. It has no server and no build step. Everything it remembers is kept in the phone's browser storage.
 

@@ -241,7 +241,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.4";
+const APP_VERSION = "2.5";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
@@ -290,7 +290,7 @@ function newProfile() {
     autoStart: true,  // start the mix when MixShift opens, if a Spotify device is ready
     pausedAt: 0,      // when Pause was tapped in MixShift (auto-start leaves a fresh pause alone)
     buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
-    rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false },
+    rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false, nextId: "" },
     mixOn: false,
     ahead: [],        // tracks we queued on Spotify that haven't started yet
     cancelled: {},    // uri -> ts: queued tracks to auto-skip (after Shift or Ban)
@@ -564,14 +564,31 @@ function parseSongs(str) {
   }).filter(Boolean);
 }
 function songsText(b) { return (b.songs || []).map(s => s.title + " - " + s.artist).join("; "); }
-function advanceRotation(force) {
+// Buckets come up in random order, never the same one twice in a row.
+// The next one is picked ahead (rot.nextId) so the Player can show it.
+function randomOtherBucket(idx, avoid) {
+  let pool = state.buckets.filter((b, i) => i !== idx && !avoid?.has(b.id));
+  if (!pool.length) pool = state.buckets.filter((b, i) => i !== idx);
+  return (pool.length ? pick(pool) : state.buckets[0])?.id || "";
+}
+function nextBucketIdx() {
   const r = state.rot;
+  let i = state.buckets.findIndex(b => b.id === r.nextId);
+  if (i < 0 || (i === r.idx && state.buckets.length > 1)) { r.nextId = randomOtherBucket(r.idx); i = state.buckets.findIndex(b => b.id === r.nextId); }
+  return Math.max(0, i);
+}
+function advanceRotation(force, avoid) {
+  const r = state.rot;
+  if (r.idx >= state.buckets.length) r.idx = 0;
   if (force || !r.target || r.count >= r.target) {
-    if (r.target) r.idx = (r.idx + 1) % state.buckets.length;
+    if (r.target) {
+      if (avoid?.has(r.nextId)) r.nextId = randomOtherBucket(r.idx, avoid);
+      r.idx = nextBucketIdx();
+    }
+    r.nextId = randomOtherBucket(r.idx);
     r.count = 0; r.pinDone = false; r.songDone = false;
     r.target = randInt(...blockRange());
   }
-  if (r.idx >= state.buckets.length) r.idx = 0;
 }
 function usable(t) { const k = keyOf(t); return !isBanned(t.uri, k) && !playedToday(t.uri, k) && !isAhead(t.uri, k); }
 function freshMeta(m) { return !isBanned(m.uri, m.key) && !playedToday(m.uri, m.key) && !isAhead(m.uri, m.key); }
@@ -637,8 +654,10 @@ async function nextPick() {
   if (!state.buckets.length) throw new Error("Add a bucket first.");
   ensureToday();
   advanceRotation(false);
+  const tried = new Set();
   for (let round = 0; round < state.buckets.length; round++) {
     const bucket = state.buckets[state.rot.idx];
+    tried.add(bucket.id);
     for (let attempt = 0; attempt < 8; attempt++) {
       const cand = await candidate(bucket);
       const t = await resolve(cand).catch(e => { if (e.status === 401 || e.status === 403) throw e; return null; });
@@ -652,7 +671,7 @@ async function nextPick() {
         bucket: bucket.name, source: cand.source
       };
     }
-    advanceRotation(true); // this bucket is played out for today: move on
+    advanceRotation(true, tried); // this bucket is played out for today: move on
   }
   throw new Error("Couldn't find a fresh song in any bucket. Add artists or clear today's list.");
 }
@@ -1024,7 +1043,7 @@ function renderNow() {
   $("pinBtn").textContent = state.pins[current.uri] ? "📌 Pinned" : "📌 Pin";
 }
 function renderUpNext() {
-  const r = state.rot, b = state.buckets[r.idx], next = state.buckets[(r.idx + 1) % state.buckets.length];
+  const r = state.rot, b = state.buckets[r.idx], next = state.buckets[nextBucketIdx()];
   $("blockProgress").textContent = b ? `${b.name} ${r.count}/${r.target || "?"} → ${next?.name || ""}` : "";
   $("upNext").innerHTML = state.ahead.length
     ? `<div class="label" style="margin-bottom:2px;">Queued on Spotify</div>` + state.ahead.map(a => `<div class="list-item"><div class="grow"><div>${esc(a.title)}</div><div class="muted">${esc(a.artist)}</div></div><span class="badge bucket">${esc(a.bucket)}</span></div>`).join("")
