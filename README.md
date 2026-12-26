@@ -38,6 +38,15 @@ A bucket can also have seed songs, written as `Song - Artist` and separated by `
 - **Ban:** never plays the song again, in any version, and skips it right away.
 - **Shift Genre Now:** ends the block early. Spotify has no way to remove queued songs, so the ones already queued from the old bucket are skipped automatically when they come up.
 
+## Run on hq (optional)
+
+By default the queue is only refilled while MixShift is open on the phone. A small helper program, `agent/mixshift-agent.js`, can run on an always-on home server (hq) instead. It keeps the queue full with the phone locked, off or somewhere else, and the app becomes the remote.
+
+- It runs the same song-picking code as the app, read from the live `index.html`, so it behaves the same.
+- The phone reaches it over Tailscale only. Nothing is open to the internet.
+- In Setup → Run on hq, enter the hq address and tap **Connect hq to Spotify**. hq gets its own Spotify session for your account. It never sees your password, and you can remove it in Spotify's Manage apps or with **Disconnect hq**.
+- Turn **Run the mix on hq** off to go back to the phone running the mix.
+
 ## Starting a mix
 
 You don't need to start a song in Spotify first.

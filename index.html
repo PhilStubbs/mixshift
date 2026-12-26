@@ -205,6 +205,17 @@
       <div id="setupStatus" class="status"></div>
     </div>
 
+    <div class="card">
+      <label>Run on hq (keeps playing with your phone locked or off)</label>
+      <div class="help" style="margin:6px 0 8px;">hq is the home server. When this is on, hq keeps the Spotify queue full and runs the rotation, and this app is the remote. The Tailscale app must be on and connected.</div>
+      <label>hq address</label>
+      <input id="hqUrl" placeholder="https://hq.your-tailnet.ts.net/mixshift" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button class="primary" style="width:100%;" onclick="connectHq()">Connect hq to Spotify</button>
+      <div class="setting"><span>Run the mix on hq</span><input id="hqOnBox" type="checkbox" onchange="setHqOn(this.checked)" /></div>
+      <button class="small" onclick="disconnectHq()">Disconnect hq</button>
+      <div id="hqStatus" class="status"></div>
+    </div>
+
     <div class="card" id="pasteCard">
       <label>Finish sign-in by hand (Home Screen app only)</label>
       <div class="help" style="margin:6px 0;">If Spotify sign-in opens in a separate browser sheet and does not come back to the app, that sheet shows a <b>Copy sign-in link</b> button. Copy it, close the sheet, paste it here.</div>
@@ -241,7 +252,9 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.5";
+const APP_VERSION = "2.6";
+// The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
+const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-library-modify";
 
@@ -335,7 +348,7 @@ function loadProfile(id) {
   try { p = JSON.parse(localStorage.getItem(LS_PROFILE(id))); } catch (e) {}
   return Object.assign(newProfile(), p || {});
 }
-function saveState() { localStorage.setItem(LS_PROFILE(shared.activeProfile), JSON.stringify(state)); }
+function saveState() { localStorage.setItem(LS_PROFILE(shared.activeProfile), JSON.stringify(state)); if (hqOn()) hqSchedulePush(); }
 
 let shared = loadShared();
 let state = loadProfile(shared.activeProfile);
@@ -373,12 +386,13 @@ async function sha256Base64Url(str) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
   return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-async function startSpotifyAuth() {
+// target "hq": the sign-in is for the hq helper, which gets its own Spotify session
+async function startSpotifyAuth(target) {
   if (!shared.clientId) { showTab("setup"); $("setupStatus").textContent = "Paste your Spotify Client ID first."; return; }
   const verifier = randomString(64);
   const authState = randomString(16);
   // localStorage (not sessionStorage) so a Home Screen app can finish a pasted sign-in
-  localStorage.setItem("mixshift_pkce", JSON.stringify({ verifier, state: authState, profile: shared.activeProfile, at: Date.now() }));
+  localStorage.setItem("mixshift_pkce", JSON.stringify({ verifier, state: authState, profile: shared.activeProfile, target: target === "hq" ? "hq" : "", at: Date.now() }));
   const params = new URLSearchParams({
     client_id: shared.clientId, response_type: "code", redirect_uri: getRedirectUri(),
     state: authState, scope: SCOPES, code_challenge_method: "S256", code_challenge: await sha256Base64Url(verifier)
@@ -390,6 +404,7 @@ async function completeLogin(code, returnedState) {
   try { pk = JSON.parse(localStorage.getItem("mixshift_pkce")); } catch (e) {}
   if (!code || !pk || pk.state !== returnedState) return false;
   localStorage.removeItem("mixshift_pkce");
+  if (pk.target === "hq") { await finishHqConnect(code, pk); return true; }
   const res = await fetch("https://accounts.spotify.com/api/token", {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: shared.clientId, grant_type: "authorization_code", code, redirect_uri: getRedirectUri(), code_verifier: pk.verifier })
@@ -444,6 +459,114 @@ async function getAccessToken() {
   saveState();
   return state.accessToken;
 }
+/* ---------- Run on hq: the home server runs the mix, this page is the remote ---------- */
+const HQ_LOCAL = ["accessToken", "refreshToken", "tokenExpiry", "hq", "autoStart"];          // never sent to hq
+const HQ_RUNTIME = ["ahead", "cancelled", "rot", "mixOn", "pinLastPlayed", "historySyncedAt", "pausedAt", "lastDeviceId", "lastDeviceName"]; // hq owns these
+let hqSent = {};        // key -> JSON as hq last had it (so only real changes are pushed)
+let hqSynced = false;   // no pushes until the first snapshot arrives, so stale phone data can't overwrite hq
+let hqPushTimer = null, hqBusy = false, hqStatusAt = 0;
+function hqOn() { return !IS_AGENT && !!(shared.hqUrl && state.hq?.on && state.hq?.key); }
+async function hqFetch(route, body) {
+  let res;
+  try {
+    res = await fetch(shared.hqUrl.replace(/\/+$/, "") + "/api/" + route, {
+      method: body ? "POST" : "GET", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-MixShift-Key": state.hq?.key || "", "X-MixShift-Profile": shared.activeProfile },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  } catch (e) { throw new Error("Can't reach hq. Is Tailscale on?"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error("hq: " + (data.error || "error " + res.status));
+  return data;
+}
+function hqPayload() {
+  const out = {};
+  for (const k of Object.keys(state)) if (!HQ_LOCAL.includes(k)) out[k] = state[k];
+  return out;
+}
+// Take hq's state as this phone's, then redraw
+function hqApply(snap) {
+  if (!snap?.state) return;
+  const oldBuckets = JSON.stringify(state.buckets);
+  for (const [k, v] of Object.entries(snap.state)) { if (HQ_LOCAL.includes(k)) continue; state[k] = v; hqSent[k] = JSON.stringify(v); }
+  hqSynced = true;
+  current = snap.current || null; lastSeenUri = current?.uri || null;
+  localStorage.setItem(LS_PROFILE(shared.activeProfile), JSON.stringify(state));
+  renderNow(); renderUpNext();
+  if (JSON.stringify(state.buckets) !== oldBuckets) renderBuckets();
+  $("pauseBtn").textContent = snap.isPlaying ? "⏸ Pause" : "▶ Resume";
+  if (snap.statusAt && snap.statusAt !== hqStatusAt) { hqStatusAt = snap.statusAt; setStatus("hq: " + snap.status, snap.statusErr); }
+}
+function hqSchedulePush() { clearTimeout(hqPushTimer); hqPushTimer = setTimeout(hqPush, 300); }
+async function hqPush() {
+  if (!hqOn() || !hqSynced) return;
+  const data = {};
+  for (const k of Object.keys(state)) {
+    if (HQ_LOCAL.includes(k) || HQ_RUNTIME.includes(k)) continue;
+    if (JSON.stringify(state[k]) !== hqSent[k]) data[k] = state[k];
+  }
+  if (!Object.keys(data).length) return;
+  try { hqApply(await hqFetch("push", { data })); } catch (e) { setStatus(e.message, true); }
+}
+async function hqCmd(cmd, args = []) {
+  if (hqBusy) return; hqBusy = true;
+  setStatus("Sending to hq…");
+  try {
+    const snap = await hqFetch("cmd", { cmd, args });
+    if (snap.needWake) wakeSpotify(); else hqApply(snap);
+  } catch (e) { setStatus(e.message, true); }
+  finally { hqBusy = false; }
+}
+async function hqPoll() {
+  clearTimeout(pollTimer);
+  if (document.hidden) { pollTimer = setTimeout(poll, 10000); return; }
+  try { hqApply(await hqFetch("state")); } catch (e) { setStatus(e.message, true); }
+  pollTimer = setTimeout(poll, 5000);
+}
+function hqSaveUrl() {
+  const u = $("hqUrl").value.trim().replace(/\/+$/, "");
+  if (!/^https:\/\//.test(u)) { $("hqStatus").textContent = "The hq address starts with https://"; return false; }
+  shared.hqUrl = u; saveShared(); return true;
+}
+async function connectHq() {
+  if (!hqSaveUrl()) return;
+  if (!shared.clientId) { $("hqStatus").textContent = "Connect this phone to Spotify first (above)."; return; }
+  $("hqStatus").textContent = "Checking hq…";
+  try { await hqFetch("ping"); } catch (e) { $("hqStatus").textContent = e.message; return; }
+  await startSpotifyAuth("hq");
+}
+async function finishHqConnect(code, pk) {
+  if (pk.profile !== shared.activeProfile && shared.profiles.some(p => p.id === pk.profile)) { shared.activeProfile = pk.profile; saveShared(); state = loadProfile(pk.profile); }
+  try {
+    const r = await hqFetch("connect", { code, verifier: pk.verifier, redirectUri: getRedirectUri(), clientId: shared.clientId, state: hqPayload() });
+    state.hq = { on: true, key: r.key };
+    hqSent = {}; hqApply(r.snap); saveState();
+    setStatus("hq is connected and runs the mix now. Tap Start Mix.");
+  } catch (e) { setStatus(e.message, true); }
+}
+async function setHqOn(on) {
+  if (on && !state.hq?.key) { $("hqOnBox").checked = false; $("hqStatus").textContent = "Tap Connect hq to Spotify first."; return; }
+  if (!state.hq) return;
+  try {
+    if (on) {
+      state.hq.on = true; hqSent = {}; hqSynced = false;
+      hqApply(await hqFetch("push", { data: hqPayload() })); // hq takes this phone's buckets, likes, history
+    } else {
+      await hqFetch("cmd", { cmd: "hqStop", args: [] }).catch(() => {});
+      state.hq.on = false;
+    }
+  } catch (e) { state.hq.on = false; $("hqStatus").textContent = e.message; }
+  saveState(); renderSettings(); poll();
+}
+async function disconnectHq() {
+  if (state.hq?.key) await hqFetch("disconnect", {}).catch(() => {});
+  state.hq = null; saveState(); renderSettings(); poll();
+}
+function hqStatusText() {
+  if (!state.hq?.key) return "Not connected.";
+  return state.hq.on ? "On: hq runs the mix. This app is the remote." : "Connected, but off: this phone runs the mix.";
+}
+
 function disconnectSpotify() {
   state.accessToken = ""; state.refreshToken = ""; state.tokenExpiry = 0; state.mixOn = false; saveState();
   updateAuthButton(); setStatus("Signed out of Spotify for this profile.");
@@ -694,6 +817,7 @@ function wakeSpotify() {
   location.href = "spotify:";
 }
 async function startMix(opts = {}) {
+  if (hqOn()) return hqCmd("startMix", [opts]);
   if (busy) return; busy = true;
   try {
     setStatus("Looking for a Spotify device…");
@@ -740,10 +864,12 @@ function cancelAhead() {
   for (const [u, ts] of Object.entries(state.cancelled)) if (Date.now() - ts > 6 * 3600e3) delete state.cancelled[u];
 }
 async function skipNow() {
+  if (hqOn()) return hqCmd("skipNow");
   try { await sp(`/me/player/next?${devQS()}`, { method: "POST" }); setStatus("Skipped."); setTimeout(poll, 800); }
   catch (e) { setStatus(e.message, true); }
 }
 async function togglePause() {
+  if (hqOn()) return hqCmd("togglePause");
   try {
     const st = await sp("/me/player");
     if (st?.is_playing) { await sp(`/me/player/pause?${devQS()}`, { method: "PUT" }); $("pauseBtn").textContent = "▶ Resume"; state.pausedAt = Date.now(); }
@@ -752,6 +878,7 @@ async function togglePause() {
   } catch (e) { setStatus(e.message, true); }
 }
 async function shiftGenreNow() {
+  if (hqOn()) return hqCmd("shiftGenreNow");
   if (busy) return;
   advanceRotation(true); saveState();
   await startMix();
@@ -759,6 +886,7 @@ async function shiftGenreNow() {
 
 /* ---------- polling: follows what Spotify plays ---------- */
 async function poll() {
+  if (hqOn()) return hqPoll();
   clearTimeout(pollTimer);
   if (!state.accessToken || document.hidden) { pollTimer = setTimeout(poll, 10000); return; }
   try {
@@ -792,6 +920,7 @@ async function poll() {
 
 // Songs played today on any device (CarPlay, the shop) count as played.
 async function syncHistory(force) {
+  if (hqOn()) return; // hq keeps the history
   if (!state.useHistory || !state.accessToken) return;
   if (!force && Date.now() - state.historySyncedAt < 5 * 60e3) return;
   try {
@@ -825,6 +954,7 @@ async function chooseDevice(id) {
 function needCurrent() { if (!current) { setStatus("Nothing playing yet.", true); return false; } return true; }
 function memo(t) { return { uri: t.uri, key: t.key || trackKey(t.title, t.artist), title: t.title, artist: t.artist, art: t.art, explicit: t.explicit, bucket: t.bucket || state.buckets[state.rot.idx]?.name || "" }; }
 async function toggleLike() {
+  if (hqOn()) return hqCmd("toggleLike");
   if (!needCurrent()) return;
   const a = normArtist(current.artist.split(",")[0]);
   if (state.likes[current.uri]) {
@@ -841,12 +971,14 @@ async function toggleLike() {
   } catch (e) { setStatus("Liked in MixShift (Spotify library save failed: " + e.message + ").", true); }
 }
 function togglePin() {
+  if (hqOn()) return hqCmd("togglePin");
   if (!needCurrent()) return;
   if (state.pins[current.uri]) { delete state.pins[current.uri]; setStatus("Unpinned."); }
   else { state.pins[current.uri] = memo(current); setStatus("Pinned to " + (state.pins[current.uri].bucket || "this bucket") + "."); }
   saveState(); renderNow();
 }
 async function banCurrent() {
+  if (hqOn()) return hqCmd("banCurrent");
   if (!needCurrent() || busy) return;
   const m = memo(current);
   state.bans[m.uri] = m; state.bannedKeys[m.key] = true;
@@ -936,6 +1068,7 @@ function removeBucket(id) {
   saveState(); renderBuckets();
 }
 async function jumpBucket(id) {
+  if (hqOn()) { showTab("player"); return hqCmd("jumpBucket", [id]); }
   state.rot.idx = Math.max(0, state.buckets.findIndex(x => x.id === id));
   state.rot.count = 0; state.rot.pinDone = false; state.rot.songDone = false; state.rot.target = randInt(...blockRange());
   saveState(); showTab("player"); await startMix();
@@ -943,6 +1076,7 @@ async function jumpBucket(id) {
 
 /* ---------- profiles ---------- */
 function switchProfile(id) {
+  hqSent = {}; hqSynced = false;
   saveState();
   shared.activeProfile = id; saveShared();
   state = loadProfile(id); current = null; lastSeenUri = null; devices = [];
@@ -1095,6 +1229,7 @@ function renderSettings() {
   $("blockMin").value = state.blockMin; $("blockMax").value = state.blockMax; $("lookahead").value = state.lookahead;
   $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory; $("autoStart").checked = state.autoStart;
   $("spotifyClientId").value = shared.clientId; $("redirectUri").value = getRedirectUri();
+  $("hqUrl").value = shared.hqUrl || ""; $("hqOnBox").checked = !!state.hq?.on; $("hqStatus").textContent = hqStatusText();
 }
 function renderAll() {
   renderProfiles(); renderSettings(); updateAuthButton(); renderUpNext(); renderDevices();
@@ -1145,10 +1280,12 @@ function makeIcon() {
 }
 
 /* ---------- start ---------- */
-$("version").textContent = "v" + APP_VERSION;
-makeIcon();
-ensureToday();
-renderAll();
+if (!IS_AGENT) {
+  $("version").textContent = "v" + APP_VERSION;
+  makeIcon();
+  ensureToday();
+  renderAll();
+}
 // On open, and on coming back from Spotify: start the mix if nothing is playing.
 let lastAutoCheck = 0;
 async function autoStartCheck() {
@@ -1173,11 +1310,13 @@ async function autoStartCheck() {
     await startMix({ noWake: true, preferPhone: backFromWake });
   } catch (e) { setStatus(e.message, true); }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); autoStartCheck(); } });
-handleAuthCallback().then(async () => {
-  renderAll();
-  if (state.accessToken) { refreshDevices(false); syncHistory(true); await autoStartCheck(); poll(); }
-});
+if (!IS_AGENT) {
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); autoStartCheck(); } });
+  handleAuthCallback().then(async () => {
+    renderAll();
+    if (state.accessToken || hqOn()) { refreshDevices(false); syncHistory(true); await autoStartCheck(); poll(); }
+  });
+}
 </script>
 </body>
 </html>

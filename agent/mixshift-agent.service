@@ -1,0 +1,14 @@
+[Unit]
+Description=MixShift helper (keeps the Spotify queue full)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=scott
+Environment=MIXSHIFT_INDEX=/home/scott/mixshift-agent/index.html
+ExecStart=/usr/bin/node /home/scott/mixshift-agent/mixshift-agent.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
