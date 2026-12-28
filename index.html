@@ -109,6 +109,7 @@
             <span id="explicitBadge" class="badge explicit hidden">E</span>
             <span id="sourceBadge" class="badge hidden"></span>
           </div>
+          <button id="shareBtn" class="small hidden" style="margin-top:8px;" onclick="shareCurrent()">📤 Share song</button>
         </div>
       </div>
 
@@ -252,7 +253,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.6.1";
+const APP_VERSION = "2.7";
 // The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
 const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
@@ -1177,6 +1178,19 @@ function renderNow() {
   $("pinBtn").classList.toggle("pinned", !!state.pins[current.uri]);
   $("likeBtn").textContent = state.likes[current.uri] ? "👍 Liked" : "👍 Like";
   $("pinBtn").textContent = state.pins[current.uri] ? "📌 Pinned" : "📌 Pin";
+  $("shareBtn").classList.toggle("hidden", !/^spotify:track:/.test(current.uri || ""));
+}
+// Share the playing song (Messages, etc.) as a Spotify link; copy it if the share sheet isn't there.
+async function shareCurrent() {
+  if (!needCurrent()) return;
+  const url = "https://open.spotify.com/track/" + current.uri.split(":").pop();
+  const text = `${current.title} by ${current.artist.split(",")[0]}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: text, text, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(text + " " + url); setStatus("Song link copied. Paste it in a text."); }
+  catch (e) { prompt("Copy this link:", url); }
 }
 function renderUpNext() {
   const r = state.rot, b = state.buckets[r.idx], next = state.buckets[nextBucketIdx()];
