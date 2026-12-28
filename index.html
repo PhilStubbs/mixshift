@@ -155,6 +155,8 @@
       <label>Seed songs (optional): Song - Artist, separated by ;</label>
       <input id="newBucketSongs" placeholder="e.g. Plush - Stone Temple Pilots; Black Hole Sun - Soundgarden" />
       <div class="help" style="margin:4px 0 8px;">A seed song plays now and then and steers the bucket toward similar artists. That artist's other songs never play, unless you also list the artist above.</div>
+      <div class="setting"><span>🎤 Covers bucket</span><input id="newBucketCovers" type="checkbox" /></div>
+      <div class="help" style="margin:4px 0 8px;">Covers buckets play only covers: songs from public cover playlists (all genres), plus your seed songs and covers artists (e.g. Postmodern Jukebox). Seeds are optional.</div>
       <button class="primary" style="width:100%;" onclick="addBucket()">+ Add Bucket</button>
     </div>
   </div>
@@ -253,7 +255,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.7";
+const APP_VERSION = "2.8";
 // The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
 const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
@@ -731,13 +733,14 @@ async function candidate(bucket) {
   }
   // Seed songs: the song itself turns up in about half the blocks of its bucket (still once a day at most)
   const songs = (bucket.songs || []).filter(s => { const k = trackKey(s.title, s.artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); });
-  if (songs.length && !r.songDone) {
+  if (songs.length && !r.songDone && !bucket.covers) {
     const slotsLeft = Math.max(1, r.target - r.count);
     if (Math.random() < SEED_SONG_CHANCE / slotsLeft) { r.songDone = true; return { ...pick(songs), source: "🌱 Seed song" }; }
   }
   // Likes: an occasional replay of something you liked
   const likes = Object.values(state.likes).filter(l => l.bucket === bucket.name && freshMeta(l));
   if (likes.length && Math.random() < 0.2) return { meta: pick(likes), source: "👍 Liked" };
+  if (bucket.covers) return coverCandidate(bucket);
 
   const only = songOnlyArtists(bucket);
   const seed = pick(bucketArtistsWeighted(bucket));
@@ -758,6 +761,43 @@ async function candidate(bucket) {
   } catch (e) { console.warn("Deezer", e); }
   if (seed.song) return {}; // no Spotify artist search for song-only artists
   return { artistOnly: seed.name, source: seed.name };
+}
+
+// Covers buckets: no similar-artist step. Songs come from public Deezer cover playlists (a random
+// genre each time), the bucket's covers artists (their own top songs) and its seed songs.
+const COVER_QUERIES = ["covers", "cover songs", "best covers", "acoustic covers", "rock covers", "punk covers", "metal covers", "country covers", "pop punk covers", "soul covers", "jazz covers", "unexpected covers"];
+const COVER_JUNK = /karaoke|made famous|in the style of|originally performed|backing track|instrumental version/i;
+async function deezerCoverTracks() {
+  const q = pick(COVER_QUERIES);
+  const lists = ((await deezer(`/search/playlist?limit=25&q=${encodeURIComponent(q)}`)).data || [])
+    .filter(p => (p.nb_tracks || 0) >= 15 && /cover/i.test(p.title || "") && !COVER_JUNK.test(p.title || ""));
+  if (!lists.length) return [];
+  const pl = pick(lists.slice(0, 15));
+  return ((await deezer(`/playlist/${pl.id}/tracks?limit=100`)).data || [])
+    .map(t => ({ title: t.title_short || t.title, artist: t.artist?.name || "" }))
+    .filter(t => t.title && t.artist && !COVER_JUNK.test(t.title + " " + t.artist));
+}
+async function coverCandidate(bucket) {
+  const fresh = t => { const k = trackKey(t.title, t.artist); return !state.bannedKeys[k] && !state.log.keys[k] && !isAhead("", k); };
+  const songs = (bucket.songs || []).filter(fresh);
+  const roll = Math.random();
+  if (songs.length && roll < 0.2) return { ...pick(songs), source: "🌱 Seed song" };
+  if (bucket.artists.length && roll < (bucket.songs?.length ? 0.5 : 0.4)) {
+    const a = pick(bucket.artists);
+    try {
+      const id = await deezerArtistId(a);
+      const tops = id ? (await deezerTop(id)).filter(fresh) : [];
+      if (tops.length) { const t = pick(tops.slice(0, 30)); return { title: t.title, artist: t.artist, source: "🎤 " + a }; }
+    } catch (e) { console.warn("Deezer", e); }
+    return { artistOnly: a, source: "🎤 " + a };
+  }
+  try {
+    const tracks = (await deezerCoverTracks()).filter(fresh);
+    if (tracks.length) { const t = pick(tracks); return { title: t.title, artist: t.artist, source: "🎤 Covers" }; }
+  } catch (e) { console.warn("Deezer", e); }
+  if (songs.length) return { ...pick(songs), source: "🌱 Seed song" };
+  if (bucket.artists.length) { const a = pick(bucket.artists); return { artistOnly: a, source: "🎤 " + a }; }
+  return {};
 }
 
 async function resolve(cand) {
@@ -1000,16 +1040,17 @@ function addBucket() {
   const artists = $("newBucketArtists").value.split(",").map(s => s.trim()).filter(Boolean);
   const songs = parseSongs($("newBucketSongs").value);
   if ($("newBucketSongs").value.trim() && !songs.length) { alert('Write seed songs as "Song - Artist", separated by ;'); return; }
-  if (!name || !(artists.length || songs.length)) return;
-  state.buckets.push({ id: uid(), name, artists, songs });
-  $("newBucketName").value = ""; $("newBucketArtists").value = ""; $("newBucketSongs").value = "";
+  const covers = $("newBucketCovers").checked;
+  if (!name || !(artists.length || songs.length || covers)) return;
+  state.buckets.push(covers ? { id: uid(), name, artists, songs, covers } : { id: uid(), name, artists, songs });
+  $("newBucketName").value = ""; $("newBucketArtists").value = ""; $("newBucketSongs").value = ""; $("newBucketCovers").checked = false;
   saveState(); renderBuckets();
 }
 // Inline editor: works on a draft copy, applied on Save
 let editDraft = null; // { id, name, artists: [], songs: [] }
 function editBucket(id) {
   const b = state.buckets.find(x => x.id === id); if (!b) return;
-  editDraft = { id, name: b.name, artists: [...b.artists], songs: (b.songs || []).map(s => ({ ...s })) };
+  editDraft = { id, name: b.name, artists: [...b.artists], songs: (b.songs || []).map(s => ({ ...s })), covers: !!b.covers };
   renderBuckets();
   $("ed-name")?.scrollIntoView({ block: "center" });
 }
@@ -1026,10 +1067,11 @@ function editAddSong() {
 }
 function editSave() {
   const b = state.buckets.find(x => x.id === editDraft.id); if (!b) { editDraft = null; return renderBuckets(); }
-  if (!editDraft.artists.length && !editDraft.songs.length) { $("ed-msg").textContent = "Keep at least one seed artist or seed song."; return; }
+  if (!editDraft.artists.length && !editDraft.songs.length && !editDraft.covers) { $("ed-msg").textContent = "Keep at least one seed artist or seed song."; return; }
   const old = b.name;
   b.name = editDraft.name.trim() || b.name;
   b.artists = editDraft.artists; b.songs = editDraft.songs;
+  if (editDraft.covers) b.covers = true; else delete b.covers;
   if (old !== b.name) for (const k of ["likes", "pins"]) for (const v of Object.values(state[k])) if (v.bucket === old) v.bucket = b.name;
   editDraft = null; saveState(); renderBuckets();
 }
@@ -1040,7 +1082,8 @@ function bucketEditorHtml() {
     <div class="bucket-item">
       <label>Bucket name</label>
       <input id="ed-name" value="${esc(d.name)}" oninput="editDraft.name = this.value" />
-      <label style="display:block;margin-top:10px;">Seed artists</label>
+      <div class="setting"><span>🎤 Covers bucket (only covers, seeds optional)</span><input id="ed-covers" type="checkbox" ${d.covers ? "checked" : ""} onchange="editDraft.covers = this.checked" /></div>
+      <label style="display:block;margin-top:10px;">${d.covers ? "Covers artists" : "Seed artists"}</label>
       ${d.artists.map((a, i) => row(a, "ed-rm-artist", i)).join("") || `<div class="muted">None.</div>`}
       <div class="row" style="gap:6px;margin-top:6px;"><input id="ed-artist" class="grow" placeholder="Add artist(s), comma-separated" /><button class="small" data-act="ed-add-artist">+ Add</button></div>
       <label style="display:block;margin-top:10px;">🌱 Seed songs</label>
@@ -1213,6 +1256,7 @@ function renderBuckets() {
   $("bucketList").innerHTML = state.buckets.map((b, i) => editDraft?.id === b.id ? bucketEditorHtml() : `
     <div class="bucket-item ${i === state.rot.idx ? "current" : ""}">
       <div class="bname" style="font-weight:700;">${esc(b.name)}${i === state.rot.idx ? " · now" : ""}</div>
+      ${b.covers ? `<div class="muted">🎤 Covers from all genres</div>` : ""}
       <div class="muted">${esc(b.artists.join(", "))}</div>
       ${(b.songs || []).length ? `<div class="muted">🌱 ${esc(songsText(b))}</div>` : ""}
       <div class="muted">${Object.values(state.pins).filter(p => p.bucket === b.name).length} pinned · ${Object.values(state.likes).filter(p => p.bucket === b.name).length} liked</div>

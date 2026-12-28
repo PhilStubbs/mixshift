@@ -31,6 +31,16 @@ A bucket can also have seed songs, written as `Song - Artist` and separated by `
 - That artist's other songs never play, unless you also list the artist under Seed artists.
 - A bucket can have only seed songs and no seed artists.
 
+## Covers buckets
+
+Tick **🎤 Covers bucket** when adding or editing a bucket. It then plays only covers, from all genres:
+
+- Songs from public cover playlists on Deezer ("rock covers", "acoustic covers", "punk covers" and so on, a random one each time).
+- The top songs of its artists. List covers acts here, such as Postmodern Jukebox or Me First and the Gimme Gimmes.
+- Its seed songs, for single covers you love (for example `Hurt - Johnny Cash`).
+
+It skips the similar-artist step, so it doesn't drift into originals. Seeds are optional. Ban any song that turns out not to be a cover.
+
 ## Buttons
 
 - **Like:** saves the song to your Spotify library and makes that artist come up more often in its bucket.
