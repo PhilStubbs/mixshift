@@ -252,7 +252,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.6";
+const APP_VERSION = "2.6.1";
 // The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
 const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
@@ -966,7 +966,9 @@ async function toggleLike() {
   state.artistBoost[a] = (state.artistBoost[a] || 0) + 1;
   saveState(); renderNow();
   try {
-    await sp(`/me/tracks?ids=${current.uri.split(":").pop()}`, { method: "PUT" });
+    // Spotify replaced PUT /me/tracks with PUT /me/library in Feb 2026.
+    try { await sp(`/me/library?uris=${encodeURIComponent(current.uri)}`, { method: "PUT" }); }
+    catch (e1) { await sp(`/me/tracks?ids=${current.uri.split(":").pop()}`, { method: "PUT" }).catch(() => { throw e1; }); }
     setStatus("Liked: saved to your Spotify library and boosted " + current.artist.split(",")[0] + ".");
   } catch (e) { setStatus("Liked in MixShift (Spotify library save failed: " + e.message + ").", true); }
 }
