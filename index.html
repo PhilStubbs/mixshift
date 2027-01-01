@@ -215,7 +215,7 @@
       <input id="hqUrl" placeholder="https://hq.your-tailnet.ts.net/mixshift" autocomplete="off" autocapitalize="off" spellcheck="false" />
       <button class="primary" style="width:100%;" onclick="connectHq()">Connect hq to Spotify</button>
       <div class="setting"><span>Run the mix on hq</span><input id="hqOnBox" type="checkbox" onchange="setHqOn(this.checked)" /></div>
-      <div class="setting"><span>Take over when Spotify starts<br><span class="muted">When CarPlay, Alexa or a speaker starts Spotify after a 20+ minute break and plays MixShift's old song, hq starts a fresh mix there. Albums, playlists and podcasts you pick are left alone.</span></span>
+      <div class="setting"><span>Take over when Spotify starts<br><span class="muted">When CarPlay, Alexa or a speaker starts Spotify after a 20+ minute break, whatever song it plays is swapped for a fresh mix there. Podcasts are left alone. Want an album instead? Start it again after the swap and hq leaves it alone.</span></span>
         <input id="hqTakeover" type="checkbox" onchange="saveSettings()" /></div>
       <div class="setting"><span>Quiet hours (hq doesn't check Spotify)</span>
         <span style="white-space:nowrap;"><select id="quietFrom" onchange="saveSettings()" style="width:auto;"></select> to <select id="quietTo" onchange="saveSettings()" style="width:auto;"></select></span></div>
@@ -259,7 +259,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.9.1";
+const APP_VERSION = "2.9.2";
 // The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
 const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
@@ -312,7 +312,6 @@ function newProfile() {
     hqTakeover: true, // hq: when Spotify starts after a break with MixShift's leftover song, start a fresh mix
     quietFrom: 22, quietTo: 6, // hq: no Spotify checks between these hours (hq's clock)
     idleSince: 0,     // hq: when Spotify was last seen not playing
-    lastUri: "",      // hq: the last song seen playing
     buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
     rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false, nextId: "" },
     mixOn: false,
@@ -472,7 +471,7 @@ async function getAccessToken() {
 }
 /* ---------- Run on hq: the home server runs the mix, this page is the remote ---------- */
 const HQ_LOCAL = ["accessToken", "refreshToken", "tokenExpiry", "hq", "autoStart"];          // never sent to hq
-const HQ_RUNTIME = ["ahead", "cancelled", "rot", "mixOn", "pinLastPlayed", "historySyncedAt", "pausedAt", "lastDeviceId", "lastDeviceName", "idleSince", "lastUri"]; // hq owns these
+const HQ_RUNTIME = ["ahead", "cancelled", "rot", "mixOn", "pinLastPlayed", "historySyncedAt", "pausedAt", "lastDeviceId", "lastDeviceName", "idleSince"]; // hq owns these
 let hqSent = {};        // key -> JSON as hq last had it (so only real changes are pushed)
 let hqSynced = false;   // no pushes until the first snapshot arrives, so stale phone data can't overwrite hq
 let hqPushTimer = null, hqBusy = false, hqStatusAt = 0;
@@ -955,9 +954,8 @@ async function hqTakeover(st) {
   if (state.idleSince) { state.idleSince = 0; saveState(); }
   if (!state.hqTakeover || busy || idleFor < TAKEOVER_IDLE_MS) return false;
   if (st.currently_playing_type !== "track" || !st.item) return false; // a podcast
-  // CarPlay resumes the last song, and Spotify often reports it as playing from its album.
-  const resumed = st.item.uri === state.lastUri;
-  if (st.context && !resumed) return false; // you picked an album or playlist
+  // After a break, whatever starts (CarPlay's pick, an old album) becomes a fresh mix.
+  // Start an album again after that and hq leaves it alone until the next break.
   setStatus(`Spotify started on ${st.device?.name || "a device"}: hq started a fresh mix.`);
   await startMix({ noWake: true });
   return true;
@@ -977,7 +975,7 @@ async function poll() {
     if (st) $("pauseBtn").textContent = st.is_playing ? "⏸ Pause" : "▶ Resume";
     if (st?.device?.id && state.mixOn) playDeviceId = st.device.id; // follows you if you move playback in Spotify
     if (item && item.uri && item.uri !== lastSeenUri) {
-      lastSeenUri = item.uri; state.lastUri = item.uri;
+      lastSeenUri = item.uri;
       const key = keyOf(item);
       const i = state.ahead.findIndex(a => a.uri === item.uri);
       let meta = null;
