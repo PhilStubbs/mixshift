@@ -215,6 +215,10 @@
       <input id="hqUrl" placeholder="https://hq.your-tailnet.ts.net/mixshift" autocomplete="off" autocapitalize="off" spellcheck="false" />
       <button class="primary" style="width:100%;" onclick="connectHq()">Connect hq to Spotify</button>
       <div class="setting"><span>Run the mix on hq</span><input id="hqOnBox" type="checkbox" onchange="setHqOn(this.checked)" /></div>
+      <div class="setting"><span>Take over when Spotify starts<br><span class="muted">When CarPlay, Alexa or a speaker starts Spotify after a 20+ minute break and plays MixShift's old song, hq starts a fresh mix there. Albums, playlists and podcasts you pick are left alone.</span></span>
+        <input id="hqTakeover" type="checkbox" onchange="saveSettings()" /></div>
+      <div class="setting"><span>Quiet hours (hq doesn't check Spotify)</span>
+        <span style="white-space:nowrap;"><select id="quietFrom" onchange="saveSettings()" style="width:auto;"></select> to <select id="quietTo" onchange="saveSettings()" style="width:auto;"></select></span></div>
       <button class="small" onclick="disconnectHq()">Disconnect hq</button>
       <div id="hqStatus" class="status"></div>
     </div>
@@ -255,7 +259,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2.8";
+const APP_VERSION = "2.9";
 // The hq helper (agent/mixshift-agent.js) runs this same script on the server, without a page.
 const IS_AGENT = typeof MIXSHIFT_AGENT !== "undefined";
 const SEED_SONG_CHANCE = 0.5; // share of a bucket's blocks that include one of its seed songs
@@ -305,6 +309,9 @@ function newProfile() {
     lastDeviceId: "", lastDeviceName: "", // the last device a MixShift song played on
     autoStart: true,  // start the mix when MixShift opens, if a Spotify device is ready
     pausedAt: 0,      // when Pause was tapped in MixShift (auto-start leaves a fresh pause alone)
+    hqTakeover: true, // hq: when Spotify starts after a break with MixShift's leftover song, start a fresh mix
+    quietFrom: 22, quietTo: 6, // hq: no Spotify checks between these hours (hq's clock)
+    idleSince: 0,     // hq: when Spotify was last seen not playing
     buckets: DEFAULT_BUCKETS.map(b => ({ id: uid(), name: b.name, artists: [...b.artists] })),
     rot: { idx: 0, count: 0, target: 0, pinDone: false, songDone: false, nextId: "" },
     mixOn: false,
@@ -464,7 +471,7 @@ async function getAccessToken() {
 }
 /* ---------- Run on hq: the home server runs the mix, this page is the remote ---------- */
 const HQ_LOCAL = ["accessToken", "refreshToken", "tokenExpiry", "hq", "autoStart"];          // never sent to hq
-const HQ_RUNTIME = ["ahead", "cancelled", "rot", "mixOn", "pinLastPlayed", "historySyncedAt", "pausedAt", "lastDeviceId", "lastDeviceName"]; // hq owns these
+const HQ_RUNTIME = ["ahead", "cancelled", "rot", "mixOn", "pinLastPlayed", "historySyncedAt", "pausedAt", "lastDeviceId", "lastDeviceName", "idleSince"]; // hq owns these
 let hqSent = {};        // key -> JSON as hq last had it (so only real changes are pushed)
 let hqSynced = false;   // no pushes until the first snapshot arrives, so stale phone data can't overwrite hq
 let hqPushTimer = null, hqBusy = false, hqStatusAt = 0;
@@ -925,13 +932,43 @@ async function shiftGenreNow() {
   await startMix();
 }
 
+/* ---------- hq only: quiet hours and taking over when Spotify starts ---------- */
+const TAKEOVER_IDLE_MS = 20 * 60e3; // a break this long means a new listening session, not a pause
+function quietHours() {
+  const from = parseInt(state.quietFrom, 10), to = parseInt(state.quietTo, 10);
+  if (isNaN(from) || isNaN(to) || from === to) return false;
+  const h = new Date().getHours();
+  return from < to ? h >= from && h < to : h >= from || h < to;
+}
+function msUntilQuietEnd() {
+  const end = new Date(); end.setHours(parseInt(state.quietTo, 10), 0, 5, 0);
+  if (end <= new Date()) end.setDate(end.getDate() + 1);
+  return Math.min(end - new Date(), 12 * 3600e3);
+}
+// CarPlay, Alexa etc. resume the one song MixShift started the last mix with (it has no album or
+// playlist behind it). After a long break, hq replaces it with a fresh mix on that device.
+async function hqTakeover(st) {
+  const playing = !!st?.is_playing;
+  if (!playing) { if (!state.idleSince) { state.idleSince = Date.now(); saveState(); } return false; }
+  const idleFor = state.idleSince ? Date.now() - state.idleSince : 0;
+  if (state.idleSince) { state.idleSince = 0; saveState(); }
+  if (!state.hqTakeover || busy || idleFor < TAKEOVER_IDLE_MS) return false;
+  if (st.context || st.currently_playing_type !== "track" || !st.item) return false; // you picked an album, playlist or podcast
+  setStatus(`Spotify started on ${st.device?.name || "a device"}: hq started a fresh mix.`);
+  await startMix({ noWake: true });
+  return true;
+}
+
 /* ---------- polling: follows what Spotify plays ---------- */
 async function poll() {
   if (hqOn()) return hqPoll();
   clearTimeout(pollTimer);
+  if (IS_AGENT && quietHours()) { setStatus("Quiet hours: hq is resting."); pollTimer = setTimeout(poll, msUntilQuietEnd()); return; }
   if (!state.accessToken || document.hidden) { pollTimer = setTimeout(poll, 10000); return; }
+  let st = null;
   try {
-    const st = await sp("/me/player?additional_types=track");
+    st = await sp("/me/player?additional_types=track");
+    if (IS_AGENT && await hqTakeover(st)) { pollTimer = setTimeout(poll, 3000); return; }
     const item = st?.item;
     if (st) $("pauseBtn").textContent = st.is_playing ? "⏸ Pause" : "▶ Resume";
     if (st?.device?.id && state.mixOn) playDeviceId = st.device.id; // follows you if you move playback in Spotify
@@ -956,7 +993,7 @@ async function poll() {
     if (state.mixOn && !busy && state.ahead.length < state.lookahead) { busy = true; try { await topUp(); } finally { busy = false; } }
     if (state.useHistory && Date.now() - state.historySyncedAt > 10 * 60e3) syncHistory(false);
   } catch (e) { if (e.status !== 429) setStatus(e.message, true); }
-  pollTimer = setTimeout(poll, 8000);
+  pollTimer = setTimeout(poll, IS_AGENT && !st?.is_playing ? 15000 : 8000);
 }
 
 // Songs played today on any device (CarPlay, the shop) count as played.
@@ -1159,6 +1196,8 @@ function saveSettings() {
   state.preferExplicit = $("preferExplicit").checked;
   state.useHistory = $("useHistory").checked;
   state.autoStart = $("autoStart").checked;
+  state.hqTakeover = $("hqTakeover").checked;
+  state.quietFrom = parseInt($("quietFrom").value, 10); state.quietTo = parseInt($("quietTo").value, 10);
   saveState(); renderSettings(); renderUpNext();
 }
 function saveKeysAndConnect() {
@@ -1290,6 +1329,9 @@ function renderSettings() {
   $("preferExplicit").checked = state.preferExplicit; $("useHistory").checked = state.useHistory; $("autoStart").checked = state.autoStart;
   $("spotifyClientId").value = shared.clientId; $("redirectUri").value = getRedirectUri();
   $("hqUrl").value = shared.hqUrl || ""; $("hqOnBox").checked = !!state.hq?.on; $("hqStatus").textContent = hqStatusText();
+  $("hqTakeover").checked = state.hqTakeover !== false;
+  const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${h === 0 ? "12 AM" : h < 12 ? h + " AM" : h === 12 ? "12 PM" : (h - 12) + " PM"}</option>`).join("");
+  for (const [id, v] of [["quietFrom", state.quietFrom], ["quietTo", state.quietTo]]) { $(id).innerHTML = hours; $(id).value = String(v); }
 }
 function renderAll() {
   renderProfiles(); renderSettings(); updateAuthButton(); renderUpNext(); renderDevices();

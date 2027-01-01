@@ -56,6 +56,8 @@ By default the queue is only refilled while MixShift is open on the phone. A sma
 - The phone reaches it over Tailscale only. Nothing is open to the internet.
 - In Setup → Run on hq, enter the hq address and tap **Connect hq to Spotify**. hq gets its own Spotify session for your account. It never sees your password, and you can remove it in Spotify's Manage apps or with **Disconnect hq**.
 - Turn **Run the mix on hq** off to go back to the phone running the mix.
+- **Take over when Spotify starts** (on by default): when CarPlay, Alexa or a speaker starts Spotify after a break of 20+ minutes and plays MixShift's old song (a song with no album or playlist behind it), hq starts a fresh mix on that device. Albums, playlists and podcasts you pick are left alone. No web page and no Tailscale on the phone needed.
+- **Quiet hours** (10 PM to 6 AM by default, hq's clock): hq doesn't check Spotify at all, so it doesn't top up or take over then. Otherwise it checks every 8 seconds while playing and every 15 while idle.
 
 ## Starting a mix
 
